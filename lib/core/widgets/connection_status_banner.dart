@@ -1,21 +1,20 @@
 import 'package:flutter/material.dart';
-import '../socket/socket_service.dart';
-import '../theme/app_colors.dart';
+import '../l10n/app_localizations.dart';
+import '../realtime/socket_service.dart';
+import '../theme/rafiq_colors.dart';
 
-/// Surfaces Socket.io connection changes. Hidden while connected or idle.
+/// Surfaces localized Socket.io connection status cleanly in both Day and Night modes.
 class ConnectionStatusBanner extends StatelessWidget {
-  const ConnectionStatusBanner({
-    super.key,
-    required this.state,
-    this.onRetry,
-  });
+  const ConnectionStatusBanner({super.key, required this.state, this.onRetry});
 
   final SocketConnectionState state;
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final config = _configFor(state);
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    final config = _configFor(state, c, l10n);
     if (config == null) return const SizedBox.shrink();
 
     return Material(
@@ -34,20 +33,20 @@ class ConnectionStatusBanner extends StatelessWidget {
                 Expanded(
                   child: Text(
                     config.message,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          color: config.foreground,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: config.foreground,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 if (config.showRetry && onRetry != null)
                   TextButton(
                     onPressed: onRetry,
                     child: Text(
-                      'Retry',
+                      l10n.retryBtn,
                       style: TextStyle(
                         color: config.foreground,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
@@ -59,26 +58,29 @@ class ConnectionStatusBanner extends StatelessWidget {
     );
   }
 
-  _BannerConfig? _configFor(SocketConnectionState state) {
+  _BannerConfig? _configFor(
+    SocketConnectionState state,
+    RafiqColors c,
+    AppLocalizations l10n,
+  ) {
     return switch (state) {
-      SocketConnectionState.reconnecting => const _BannerConfig(
-          message: 'Reconnecting to live updates…',
-          background: AppColors.warningContainer,
-          foreground: AppColors.textPrimary,
-          icon: Icons.wifi_protected_setup,
-        ),
-      SocketConnectionState.error => const _BannerConfig(
-          message: 'Live updates unavailable. Tap Retry.',
-          background: AppColors.emergencyContainer,
-          foreground: AppColors.emergency,
-          icon: Icons.wifi_off,
-          showRetry: true,
-        ),
+      SocketConnectionState.reconnecting => _BannerConfig(
+        message: l10n.socketReconnecting,
+        background: c.warningSurface,
+        foreground: c.warning,
+        icon: Icons.wifi_protected_setup_rounded,
+      ),
+      SocketConnectionState.error => _BannerConfig(
+        message: l10n.socketError,
+        background: c.emergencySurface,
+        foreground: c.emergency,
+        icon: Icons.wifi_off_rounded,
+        showRetry: true,
+      ),
       SocketConnectionState.idle ||
       SocketConnectionState.disconnected ||
       SocketConnectionState.connecting ||
-      SocketConnectionState.connected =>
-        null,
+      SocketConnectionState.connected => null,
     };
   }
 }

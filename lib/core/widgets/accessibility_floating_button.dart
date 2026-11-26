@@ -1,59 +1,44 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../l10n/app_localizations.dart';
-import '../providers/app_settings_provider.dart';
-import '../theme/app_colors.dart';
-import 'demo_snackbar.dart';
 
-/// Floating Action Button that triggers the Accessibility Quick Actions Menu.
+import '../../features/settings/presentation/cubit/app_settings_cubit.dart';
+import '../l10n/app_localizations.dart';
+import '../theme/rafiq_colors.dart';
+
+/// Floating Action Button triggering the quick Accessibility sheet.
 class AccessibilityFloatingButton extends StatelessWidget {
   const AccessibilityFloatingButton({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final l10n = AppLocalizations.of(context);
-
-    final primaryColor = isDark ? AppColorsDark.primary : AppColors.primary;
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
 
     return Semantics(
       button: true,
-      label: l10n.accessibilityFabTooltip,
+      label: l10n.a11yTooltip,
       child: Tooltip(
-        message: l10n.accessibilityFabTooltip,
-        child: Container(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: primaryColor.withValues(alpha: isDark ? 0.5 : 0.35),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: FloatingActionButton(
-            heroTag: 'accessibility_fab',
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (_) => const AccessibilityMenuSheet(),
-              );
-            },
-            backgroundColor: primaryColor,
-            foregroundColor: Colors.white,
-            elevation: 4,
-            shape: const CircleBorder(),
-            child: const Icon(
-              Icons.accessibility_new_rounded,
-              size: 32,
-              color: Colors.white,
-            ),
+        message: l10n.a11yTooltip,
+        child: FloatingActionButton(
+          heroTag: 'accessibility_fab',
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => const AccessibilityMenuSheet(),
+            );
+          },
+          backgroundColor: c.primary,
+          foregroundColor: Colors.white,
+          elevation: 4,
+          shape: const CircleBorder(),
+          child: const Icon(
+            Icons.accessibility_new_rounded,
+            size: 28,
+            color: Colors.white,
           ),
         ),
       ),
@@ -61,62 +46,43 @@ class AccessibilityFloatingButton extends StatelessWidget {
   }
 }
 
-/// The Accessibility Quick Actions bottom sheet modal.
+/// Interactive Accessibility Quick Actions bottom sheet (`Cubit` state).
 class AccessibilityMenuSheet extends StatelessWidget {
   const AccessibilityMenuSheet({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final l10n = AppLocalizations.of(context);
-    final a11y = context.watch<AppSettingsCubit>().state.accessibility;
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    final settings = context.watch<AppSettingsCubit>().state;
     final cubit = context.read<AppSettingsCubit>();
 
-    final primaryColor = isDark ? AppColorsDark.primary : AppColors.primary;
-    final primaryContainer =
-        isDark ? AppColorsDark.primaryContainer : AppColors.primaryContainer;
-    final textPrimary =
-        isDark ? AppColorsDark.textPrimary : AppColors.textPrimary;
-    final textSecondary =
-        isDark ? AppColorsDark.textSecondary : AppColors.textSecondary;
-    final surface = isDark ? AppColorsDark.surface : AppColors.surface;
-    final border = isDark ? AppColorsDark.border : AppColors.border;
-
-    final fontPercent = '${(a11y.fontScale * 100).round()}%';
-    final spacingText = a11y.letterSpacing == 0.0
-        ? l10n.normal
-        : '+${a11y.letterSpacing.toStringAsFixed(1)}';
-    final contrastText = a11y.contrastLevel <= 1.0
-        ? l10n.normal
-        : a11y.contrastLevel <= 1.25
-            ? l10n.large
-            : l10n.extraLarge;
+    final fontPercent = '${l10n.digits((settings.fontScale * 100).round())}%';
+    final spacingText = settings.letterSpacing == 0.0
+        ? l10n.normalLabel
+        : '+${l10n.digits(settings.letterSpacing.toStringAsFixed(1))}';
+    final contrastText = settings.contrastLevel <= 1.0
+        ? l10n.normalLabel
+        : settings.contrastLevel <= 1.25
+        ? l10n.largeLabel
+        : l10n.extraLargeLabel;
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.88,
+        maxHeight: MediaQuery.sizeOf(context).height * 0.88,
       ),
       decoration: BoxDecoration(
-        color: surface,
+        color: c.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border.all(color: border, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.6 : 0.15),
-            blurRadius: 28,
-            offset: const Offset(0, -6),
-          ),
-        ],
+        border: Border.all(color: c.cardBorder, width: c.borderWidth),
       ),
       padding: EdgeInsets.fromLTRB(
         20,
         14,
         20,
-        MediaQuery.of(context).viewInsets.bottom + 28,
+        MediaQuery.viewInsetsOf(context).bottom + 28,
       ),
       child: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -126,7 +92,7 @@ class AccessibilityMenuSheet extends StatelessWidget {
                 width: 44,
                 height: 5,
                 decoration: BoxDecoration(
-                  color: isDark ? Colors.white24 : Colors.black12,
+                  color: c.cardBorder,
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
@@ -137,109 +103,86 @@ class AccessibilityMenuSheet extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: primaryContainer,
+                    color: c.primaryContainer,
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Icon(
                     Icons.accessibility_new_rounded,
-                    color: primaryColor,
+                    color: c.primary,
                     size: 26,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    l10n.accessibilityMenu,
+                    l10n.a11yMenuTitle,
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
-                      color: textPrimary,
+                      color: c.textPrimary,
                     ),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 28),
-                  tooltip: 'Close',
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 28,
+                    color: c.textPrimary,
+                  ),
+                  tooltip: l10n.cancel,
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
             _A11yControlCard(
               title: l10n.fontSize,
               valueLabel: fontPercent,
               icon: Icons.format_size_rounded,
-              isDark: isDark,
-              onDecrease: () {
-                HapticFeedback.selectionClick();
-                cubit.decreaseFontSize();
-              },
-              onIncrease: () {
-                HapticFeedback.selectionClick();
-                cubit.increaseFontSize();
-              },
-              decreaseTooltip: l10n.decreaseFontSize,
-              increaseTooltip: l10n.increaseFontSize,
-              decreaseIconText: 'A-',
-              increaseIconText: 'A+',
+              onDecrease: cubit.decreaseFontSize,
+              onIncrease: cubit.increaseFontSize,
+              decreaseLabelText: 'A-',
+              increaseLabelText: 'A+',
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             _A11yControlCard(
               title: l10n.textSpacing,
               valueLabel: spacingText,
               icon: Icons.format_line_spacing_rounded,
-              isDark: isDark,
-              onDecrease: () {
-                HapticFeedback.selectionClick();
-                cubit.decreaseTextSpacing();
-              },
-              onIncrease: () {
-                HapticFeedback.selectionClick();
-                cubit.increaseTextSpacing();
-              },
-              decreaseTooltip: l10n.decreaseTextSpacing,
-              increaseTooltip: l10n.increaseTextSpacing,
-              decreaseIcon: Icons.remove_rounded,
-              increaseIcon: Icons.add_rounded,
+              onDecrease: cubit.decreaseTextSpacing,
+              onIncrease: cubit.increaseTextSpacing,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             _A11yControlCard(
-              title: l10n.contrast,
+              title: l10n.contrastLabel,
               valueLabel: contrastText,
               icon: Icons.tonality_rounded,
-              isDark: isDark,
-              onDecrease: () {
-                HapticFeedback.selectionClick();
-                cubit.decreaseContrast();
-              },
-              onIncrease: () {
-                HapticFeedback.selectionClick();
-                cubit.increaseContrast();
-              },
-              decreaseTooltip: l10n.decreaseContrast,
-              increaseTooltip: l10n.increaseContrast,
-              decreaseIcon: Icons.remove_rounded,
-              increaseIcon: Icons.add_rounded,
+              onDecrease: cubit.decreaseContrast,
+              onIncrease: cubit.increaseContrast,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: isDark ? AppColorsDark.surface : AppColors.surface,
+                color: c.surfaceVariant,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: border, width: 1.5),
+                border: Border.all(color: c.cardBorder, width: c.borderWidth),
               ),
               child: Row(
                 children: [
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: primaryContainer,
+                      color: c.primaryContainer,
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Icon(Icons.contrast_rounded, color: primaryColor, size: 24),
+                    child: Icon(
+                      Icons.contrast_rounded,
+                      color: c.primary,
+                      size: 24,
+                    ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -248,70 +191,70 @@ class AccessibilityMenuSheet extends StatelessWidget {
                           l10n.highContrastMode,
                           style: TextStyle(
                             fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: textPrimary,
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
                           ),
                         ),
                         Text(
-                          a11y.highContrast ? l10n.onText : l10n.offText,
+                          settings.highContrast ? l10n.onLabel : l10n.offLabel,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: textSecondary,
+                            color: c.textSecondary,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  Switch.adaptive(
-                    value: a11y.highContrast,
-                    activeTrackColor: primaryColor,
-                    onChanged: (val) {
-                      HapticFeedback.selectionClick();
-                      cubit.toggleHighContrast();
-                    },
+                  Switch(
+                    value: settings.highContrast,
+                    activeThumbColor: Colors.white,
+                    activeTrackColor: c.primary,
+                    onChanged: (val) => cubit.setHighContrast(val),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             ElevatedButton.icon(
               onPressed: () {
-                HapticFeedback.mediumImpact();
+                cubit.toggleReadAloud();
+                final messenger = ScaffoldMessenger.of(context);
                 Navigator.pop(context);
-                showDemoSnackBar(context, '🔊 ${l10n.readAloudSpeaking}');
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      !settings.isReadingAloud
+                          ? '🔊 ${l10n.readAloudActive}'
+                          : '${l10n.readAloud}: ${l10n.offLabel}',
+                    ),
+                  ),
+                );
               },
-              icon: const Icon(Icons.record_voice_over_rounded, size: 26),
-              label: Text(
-                l10n.readAloud,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              icon: Icon(
+                settings.isReadingAloud
+                    ? Icons.volume_up_rounded
+                    : Icons.record_voice_over_rounded,
+                size: 24,
               ),
-              style: ElevatedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 56),
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
+              label: Text(
+                settings.isReadingAloud ? l10n.readAloudActive : l10n.readAloud,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
                 ),
-                elevation: 3,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             TextButton.icon(
               onPressed: () {
-                HapticFeedback.lightImpact();
-                cubit.resetDefaults();
-                showDemoSnackBar(context, l10n.resetDefaults);
+                cubit.resetAccessibility();
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text(l10n.resetDefaults)));
               },
-              icon: const Icon(Icons.restore_rounded, size: 22),
-              label: Text(
-                l10n.resetDefaults,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: textSecondary,
-                minimumSize: const Size(double.infinity, 48),
-              ),
+              icon: const Icon(Icons.restore_rounded, size: 20),
+              label: Text(l10n.resetDefaults),
             ),
           ],
         ),
@@ -325,55 +268,40 @@ class _A11yControlCard extends StatelessWidget {
     required this.title,
     required this.valueLabel,
     required this.icon,
-    required this.isDark,
     required this.onDecrease,
     required this.onIncrease,
-    required this.decreaseTooltip,
-    required this.increaseTooltip,
-    this.decreaseIcon,
-    this.increaseIcon,
-    this.decreaseIconText,
-    this.increaseIconText,
+    this.decreaseLabelText,
+    this.increaseLabelText,
   });
 
   final String title;
   final String valueLabel;
   final IconData icon;
-  final bool isDark;
   final VoidCallback onDecrease;
   final VoidCallback onIncrease;
-  final String decreaseTooltip;
-  final String increaseTooltip;
-  final IconData? decreaseIcon;
-  final IconData? increaseIcon;
-  final String? decreaseIconText;
-  final String? increaseIconText;
+  final String? decreaseLabelText;
+  final String? increaseLabelText;
 
   @override
   Widget build(BuildContext context) {
-    final primaryColor = isDark ? AppColorsDark.primary : AppColors.primary;
-    final primaryContainer =
-        isDark ? AppColorsDark.primaryContainer : AppColors.primaryContainer;
-    final textPrimary =
-        isDark ? AppColorsDark.textPrimary : AppColors.textPrimary;
-    final border = isDark ? AppColorsDark.border : AppColors.border;
+    final c = context.rafiqColors;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: isDark ? AppColorsDark.surface : AppColors.surface,
+        color: c.surfaceVariant,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: border, width: 1.5),
+        border: Border.all(color: c.cardBorder, width: c.borderWidth),
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: primaryContainer,
+              color: c.primaryContainer,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: primaryColor, size: 24),
+            child: Icon(icon, color: c.primary, size: 24),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -384,104 +312,81 @@ class _A11yControlCard extends StatelessWidget {
                   title,
                   style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: textPrimary,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
-                    color: primaryContainer,
+                    color: c.primaryContainer,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     valueLabel,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 13,
                       fontWeight: FontWeight.w800,
-                      color: primaryColor,
+                      color: c.primary,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-          Semantics(
-            button: true,
-            label: decreaseTooltip,
-            child: Tooltip(
-              message: decreaseTooltip,
-              child: InkWell(
-                onTap: onDecrease,
+          InkWell(
+            onTap: onDecrease,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.primaryContainer,
                 borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  width: 48,
-                  height: 48,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: primaryContainer,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: decreaseIconText != null
-                      ? Text(
-                          decreaseIconText!,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                            color: primaryColor,
-                          ),
-                        )
-                      : Icon(
-                          decreaseIcon ?? Icons.remove_rounded,
-                          color: primaryColor,
-                          size: 26,
-                        ),
-                ),
               ),
+              child: decreaseLabelText != null
+                  ? Text(
+                      decreaseLabelText!,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: c.primary,
+                      ),
+                    )
+                  : Icon(Icons.remove_rounded, color: c.primary, size: 24),
             ),
           ),
           const SizedBox(width: 8),
-          Semantics(
-            button: true,
-            label: increaseTooltip,
-            child: Tooltip(
-              message: increaseTooltip,
-              child: InkWell(
-                onTap: onIncrease,
+          InkWell(
+            onTap: onIncrease,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.primary,
                 borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  width: 48,
-                  height: 48,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: primaryColor,
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: primaryColor.withValues(alpha: 0.3),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: increaseIconText != null
-                      ? Text(
-                          increaseIconText!,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Icon(
-                          increaseIcon ?? Icons.add_rounded,
-                          color: Colors.white,
-                          size: 26,
-                        ),
-                ),
               ),
+              child: increaseLabelText != null
+                  ? Text(
+                      increaseLabelText!,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.add_rounded,
+                      color: Colors.white,
+                      size: 24,
+                    ),
             ),
           ),
         ],
