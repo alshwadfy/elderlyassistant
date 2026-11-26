@@ -1,14 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/widgets/rafiq_sky_header.dart';
-import '../../providers/emergency_provider.dart';
-import '../../providers/family_provider.dart';
 
-/// Emergency Help (`مساعدة الطوارئ` `#2:562`) & Help Is Coming (`المساعدة في الطريق` `#2:597`)
-/// matching Sequence Diagram 3 (15-second cancelable countdown + sequential family escalation).
-///
-/// The 1-second timer and race-condition-free cancellation are encapsulated inside [EmergencyBloc].
+import '../../../../core/l10n/app_localizations.dart';
+import '../../../../core/maps/rafiq_map_view.dart';
+import '../../../../core/services/external_launcher_service.dart';
+import '../../../../core/services/location_service.dart';
+import '../../../../core/services/vibration_service.dart';
+import '../../../../core/theme/rafiq_colors.dart';
+import '../../../../core/widgets/rafiq_frosted_widgets.dart';
+import '../../../../core/widgets/rafiq_sky_header.dart';
+import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/presentation/cubit/auth_cubit.dart';
+import '../../../family/domain/entities/emergency_contact_entity.dart';
+import '../bloc/emergency_bloc.dart';
+
+/// Emergency Help & Help Is Coming (`مساعدة الطوارئ` & `المساعدة في الطريق إليك`)
+/// matching Figma v4 `223:832` & `223:774`:
+/// - Hardware vibrations (`sosTick` per countdown second, `sosCriticalAlert` on dispatch,
+///   `confirm` when responder connects, `cancel` on dismissal).
+/// - Live Google Maps (`RafiqMapView`) GPS location-sharing preview.
+/// - Priority numbered escalation `1 -> 2 -> 3` (`فاطمة`, `طارق`, `منى`).
 class EmergencyScreen extends StatefulWidget {
   const EmergencyScreen({super.key});
 
@@ -17,143 +28,178 @@ class EmergencyScreen extends StatefulWidget {
 }
 
 class _EmergencyScreenState extends State<EmergencyScreen> {
+  final TapThrottle _throttle = TapThrottle();
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        context.read<EmergencyBloc>().add(const EmergencySessionStarted());
-      }
+      if (!mounted) return;
+      VibrationService.of(context).sosTick();
+      final auth = context.read<AuthCubit>().state;
+      final elderId = auth.userId.startsWith('elder_')
+          ? auth.userId
+          : 'elder_hassan';
+      final elderName = auth.userId.startsWith('elder_')
+          ? auth.userName
+          : 'حسن إبراهيم';
+      context.read<EmergencyBloc>().add(
+        EmergencySessionStarted(
+          elderId: elderId,
+          elderName: elderName,
+          address: auth.homeAddress,
+        ),
+      );
     });
   }
 
-  String _toArabicDigits(int value) {
-    const western = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
-    const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    var out = value.toString();
-    for (var i = 0; i < western.length; i++) {
-      out = out.replaceAll(western[i], eastern[i]);
-    }
-    return out;
+  void _cancelAndExit(BuildContext context, EmergencyBloc bloc) {
+    _throttle.run(() {
+      final l10n = context.l10n;
+      VibrationService.of(context).cancel();
+      bloc.add(const EmergencyCancelled());
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.alertCancelledSnack)));
+      Navigator.of(context).maybePop();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final emg = context.watch<EmergencyBloc>().state;
     final bloc = context.read<EmergencyBloc>();
-    final contacts = context.watch<FamilyCubit>().state;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final bgColor = isDark ? AppColorsDark.background : AppColors.background;
-    final surfaceColor = isDark ? AppColorsDark.surface : AppColors.surface;
-    final borderColor = isDark ? AppColorsDark.cardBorder : AppColors.cardBorder;
-    final textPrimary = isDark
-        ? AppColorsDark.textPrimary
-        : AppColors.textPrimary;
-    final textSecondary = isDark
-        ? AppColorsDark.textSecondary
-        : AppColors.textSecondary;
-    final primaryColor = isDark
-        ? AppColorsDark.primary
-        : AppColors.rafiqPrimary;
+    final String headerTitle;
+    final String headerSubtitle;
+    if (!emg.isDispatched) {
+      headerTitle = l10n.emergencyHelpTitle;
+      headerSubtitle = l10n.emergencyHelpSub;
+    } else if (emg.hasResponder) {
+      headerTitle = l10n.helpComingTitle;
+      headerSubtitle = l10n.helpComingAckSub(emg.connectedContactName!);
+    } else {
+      headerTitle = l10n.helpComingTitle;
+      headerSubtitle = l10n.helpComingCallingSub;
+    }
 
-    final secsAr = _toArabicDigits(emg.countdownSeconds);
-
-    return Scaffold(
-      backgroundColor: bgColor,
-      body: Column(
-        children: [
-          RafiqSkyHeader(
-            isEmergency: true,
-            title: emg.isDispatched ? 'المساعدة في الطريق' : 'مساعدة الطوارئ',
-            subtitle: emg.isDispatched
-                ? 'ابقَ مكانك · موقعك مُشارَك مع عائلتك'
-                : 'مساعدة فورية · تنبيه العائلة',
-            onBack: () {
-              bloc.add(const EmergencyCancelled());
-              Navigator.of(context).maybePop();
-            },
-            backLabel: 'رجوع',
+    return BlocListener<EmergencyBloc, EmergencyState>(
+      listenWhen: (prev, next) =>
+          prev.countdownSeconds != next.countdownSeconds ||
+          prev.isDispatched != next.isDispatched ||
+          prev.hasResponder != next.hasResponder,
+      listener: (context, state) {
+        final vib = VibrationService.of(context);
+        if (state.isCancelled) {
+          vib.cancel();
+        } else if (state.hasResponder) {
+          vib.confirm();
+        } else if (state.isDispatched && state.countdownSeconds == 0) {
+          vib.sosCriticalAlert();
+        } else if (!state.isDispatched && state.countdownSeconds < 15) {
+          vib.sosTick();
+        }
+      },
+      child: PopScope(
+        canPop: true,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) {
+            VibrationService.of(context).cancel();
+            bloc.add(const EmergencyCancelled());
+          }
+        },
+        child: RafiqMeshScaffold(
+          body: Column(
+            children: [
+              RafiqSkyHeader(
+                isEmergency: true,
+                title: headerTitle,
+                subtitle: headerSubtitle,
+                onBack: () => _cancelAndExit(context, bloc),
+                backLabel: l10n.back,
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
+                  child: !emg.isDispatched
+                      ? _CountdownView(
+                          emg: emg,
+                          onDispatch: () => _throttle.run(
+                            () => bloc.add(
+                              const EmergencyDispatchedImmediately(),
+                            ),
+                          ),
+                          onCancel: () => _cancelAndExit(context, bloc),
+                        )
+                      : _HelpIsComingView(
+                          emg: emg,
+                          onNextContact: () {
+                            VibrationService.of(context).warning();
+                            bloc.add(const EmergencyEscalatedToNextContact());
+                          },
+                          onSelectResponder: (contact, idx) => bloc.add(
+                            EmergencyContactConnected(
+                              contactName: contact.name,
+                              index: idx,
+                            ),
+                          ),
+                          onCancel: () => _cancelAndExit(context, bloc),
+                        ),
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-              child: !emg.isDispatched
-                  ? _buildCountdownView(
-                      context: context,
-                      emg: emg,
-                      bloc: bloc,
-                      secsAr: secsAr,
-                      isDark: isDark,
-                      surfaceColor: surfaceColor,
-                      borderColor: borderColor,
-                      textPrimary: textPrimary,
-                      textSecondary: textSecondary,
-                      primaryColor: primaryColor,
-                    )
-                  : _buildHelpIsComingView(
-                      context: context,
-                      emg: emg,
-                      bloc: bloc,
-                      contacts: contacts,
-                      isDark: isDark,
-                      surfaceColor: surfaceColor,
-                      borderColor: borderColor,
-                      textPrimary: textPrimary,
-                      textSecondary: textSecondary,
-                      primaryColor: primaryColor,
-                    ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
+}
 
-  /// Phase 1: `مساعدة الطوارئ` (`#2:562`)
-  Widget _buildCountdownView({
-    required BuildContext context,
-    required EmergencyState emg,
-    required EmergencyBloc bloc,
-    required String secsAr,
-    required bool isDark,
-    required Color surfaceColor,
-    required Color borderColor,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color primaryColor,
-  }) {
+class _CountdownView extends StatelessWidget {
+  const _CountdownView({
+    required this.emg,
+    required this.onDispatch,
+    required this.onCancel,
+  });
+
+  final EmergencyState emg;
+  final VoidCallback onDispatch;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    final primaryFamily = emg.primaryContact;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 15-Second Countdown Card (`الاتصال خلال ١٥ ثانية…` `#2:571`)
         Container(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: isDark
-                ? AppColorsDark.emergencyContainer
-                : AppColors.emergencyContainer,
+            color: c.emergencySurface,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: AppColors.emergencyRed,
-              width: 2.0,
-            ),
+            border: Border.all(color: c.emergency, width: 2),
           ),
           child: Row(
             children: [
               Container(
                 width: 64,
                 height: 64,
-                decoration: const BoxDecoration(
-                  color: AppColors.emergencyRed,
+                decoration: BoxDecoration(
+                  color: c.emergency,
                   shape: BoxShape.circle,
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  '$secsArث',
+                  l10n.isArabic
+                      ? '${l10n.digits(emg.countdownSeconds)}ث'
+                      : '${emg.countdownSeconds}s',
                   style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
                     color: Colors.white,
                   ),
                 ),
@@ -164,20 +210,20 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'الاتصال خلال $secsAr ثانية…',
+                      l10n.callingInSeconds(emg.countdownSeconds),
                       style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: textPrimary,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'سيتم الاتصال بعائلتك بالترتيب وإرسال موقعك تلقائيًا.',
+                      l10n.autoEscalationHint,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w600,
-                        color: textSecondary,
+                        color: c.textSecondary,
                       ),
                     ),
                   ],
@@ -187,276 +233,109 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
           ),
         ),
         const SizedBox(height: 14),
-
-        // Shared Location Card (`تمت مشاركة موقعك` `#2:579`)
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: borderColor, width: 1.5),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: primaryColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  Icons.location_on_rounded,
-                  color: primaryColor,
-                  size: 28,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'تمت مشاركة موقعك',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: primaryColor,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      emg.sharedAddress,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-
-        // Primary Red CTA: `اتصل بالطوارئ (١٢٣)` (`#2:586`)
-        SizedBox(
-          height: 60,
-          child: ElevatedButton.icon(
-            onPressed: () {
-              bloc.add(const EmergencyDispatchedImmediately());
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.emergencyRed,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-            ),
-            icon: const Icon(Icons.emergency_rounded, size: 24),
-            label: const Text(
-              'اتصل بالطوارئ (١٢٣)',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Secondary Call Family CTA: `اتصل بالعائلة (ليلى – الابنة)` (`#2:591`)
-        SizedBox(
-          height: 58,
-          child: ElevatedButton.icon(
-            onPressed: () {
-              bloc.add(const EmergencyDispatchedImmediately());
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryColor,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-            ),
-            icon: const Icon(Icons.phone_in_talk_rounded, size: 22),
-            label: const Text(
-              'اتصل بالعائلة (ليلى – الابنة)',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Cancel CTA: `أنا بخير الآن. إلغاء` (`#2:594`)
-        SizedBox(
-          height: 56,
-          child: OutlinedButton(
-            onPressed: () {
-              bloc.add(const EmergencyCancelled());
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('تم إلغاء تنبيه الطوارئ. الحمد لله على سلامتك.'),
-                ),
-              );
-              Navigator.of(context).maybePop();
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: textPrimary,
-              backgroundColor: surfaceColor,
-              side: BorderSide(color: borderColor, width: 1.8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-            ),
-            child: const Text(
-              'أنا بخير الآن. إلغاء',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Phase 2: `المساعدة في الطريق` (`#2:597`) — Sequential Family Priority Escalation
-  Widget _buildHelpIsComingView({
-    required BuildContext context,
-    required EmergencyState emg,
-    required EmergencyBloc bloc,
-    required List contacts,
-    required bool isDark,
-    required Color surfaceColor,
-    required Color borderColor,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color primaryColor,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Sequential Priority Escalation Card (`نتصل بعائلتك بالترتيب` `#2:607`)
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: borderColor, width: 1.6),
-          ),
+        RafiqFrostedCard(
+          padding: const EdgeInsets.all(14),
+          borderRadius: 22,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'نتصل بعائلتك بالترتيب',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: textPrimary,
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: c.primaryContainer,
+                      borderRadius: BorderRadius.circular(14),
                     ),
+                    child: Icon(Icons.location_on_rounded, color: c.primary),
                   ),
-                  TextButton.icon(
-                    onPressed: () => bloc.add(
-                      EmergencyContactEscalated(contacts.length),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.locationSharedTitle,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: c.primary,
+                          ),
+                        ),
+                        Text(
+                          l10n.digits(emg.sharedAddress),
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                      ],
                     ),
-                    icon: const Icon(Icons.skip_next_rounded, size: 18),
-                    label: const Text('التالي'),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              for (var i = 0; i < contacts.length; i++) ...[
-                _EscalationContactRow(
-                  priorityArabic: _toArabicDigits(i + 1),
-                  name: contacts[i].name,
-                  relation: contacts[i].relation,
-                  statusText: emg.statusLabelAr(i),
-                  status: emg.statusForIndex(i),
-                  isDark: isDark,
-                  onTap: () => bloc.add(
-                    EmergencyContactConnected(
-                      contactName: contacts[i].name,
-                      index: i,
-                    ),
+              const SizedBox(height: 12),
+              RafiqMapView(
+                center: GeoPoint.heliopolisHome,
+                zoom: 16.2,
+                height: 148,
+                markers: [
+                  RafiqMapMarker(
+                    id: 'sos_gps',
+                    point: GeoPoint.heliopolisHome,
+                    title: emg.elderName,
+                    subtitle: emg.sharedAddress,
+                    color: c.emergency,
+                    isElder: true,
                   ),
-                ),
-                if (i < contacts.length - 1) const SizedBox(height: 10),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // Shared Location Summary
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: borderColor, width: 1.5),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.my_location_rounded,
-                color: AppColors.success,
-                size: 26,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'موقعك المباشر مُشارَك مع عائلتك',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.success,
-                      ),
-                    ),
-                    Text(
-                      emg.sharedAddress,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 18),
-
-        // Cancel CTA (`أنا بخير الآن · إلغاء` `#2:635`)
+        const SizedBox(height: 16),
         SizedBox(
           height: 58,
-          child: OutlinedButton(
+          child: ElevatedButton.icon(
             onPressed: () {
-              bloc.add(const EmergencyCancelled());
+              onDispatch();
+              ExternalLauncherService.of(context).dialPhone('123');
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('تم إلغاء التنبيه وإبلاغ عائلتك أنك بخير الآن.'),
-                ),
+                SnackBar(content: Text(l10n.callingMsg('123 EMS', '123'))),
               );
-              Navigator.of(context).maybePop();
             },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: c.emergency,
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            icon: const Icon(Icons.emergency_rounded),
+            label: Text(l10n.callEmsBtn),
+          ),
+        ),
+        const SizedBox(height: 12),
+        RafiqGradientButton(
+          label: primaryFamily != null
+              ? l10n.callPrimaryFamilyBtn(
+                  primaryFamily.name,
+                  primaryFamily.relation,
+                )
+              : l10n.callPrimaryFamilyBtn('فاطمة', 'الابنة'),
+          icon: Icons.phone_in_talk_rounded,
+          onPressed: onDispatch,
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 56,
+          child: OutlinedButton(
+            onPressed: onCancel,
             style: OutlinedButton.styleFrom(
-              foregroundColor: textPrimary,
-              backgroundColor: surfaceColor,
-              side: BorderSide(color: borderColor, width: 1.8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
+              backgroundColor: c.surface,
+              shape: const StadiumBorder(),
             ),
-            child: const Text(
-              'أنا بخير الآن · إلغاء',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
+            child: Text(l10n.imOkayCancelCountdown),
           ),
         ),
       ],
@@ -464,148 +343,307 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   }
 }
 
-class _EscalationContactRow extends StatelessWidget {
-  const _EscalationContactRow({
-    required this.priorityArabic,
-    required this.name,
-    required this.relation,
-    required this.statusText,
+class _HelpIsComingView extends StatelessWidget {
+  const _HelpIsComingView({
+    required this.emg,
+    required this.onNextContact,
+    required this.onSelectResponder,
+    required this.onCancel,
+  });
+
+  final EmergencyState emg;
+  final VoidCallback onNextContact;
+  final void Function(EmergencyContactEntity contact, int index)
+  onSelectResponder;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    final contacts = emg.emergencyContacts;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (emg.errorMessage != null) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: c.warningSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: c.warning),
+            ),
+            child: Text(
+              emg.errorMessage!,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: c.warning,
+              ),
+            ),
+          ),
+        ],
+        RafiqMapView(
+          center: GeoPoint.heliopolisHome,
+          zoom: 15.2,
+          height: 158,
+          markers: [
+            RafiqMapMarker(
+              id: 'sos_elder',
+              point: GeoPoint.heliopolisHome,
+              title: emg.elderName,
+              color: c.emergency,
+              isElder: true,
+            ),
+            if (emg.hasResponder)
+              RafiqMapMarker(
+                id: 'sos_responder',
+                point: GeoPoint.caregiverApproachStart,
+                title: emg.connectedContactName!,
+                color: c.success,
+              ),
+          ],
+          routes: [
+            if (emg.hasResponder)
+              RafiqMapRoute(
+                id: 'responder_eta',
+                points: const [
+                  GeoPoint.caregiverApproachStart,
+                  GeoPoint.heliopolisHome,
+                ],
+                color: c.success,
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                l10n.escalationHeader,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: c.textPrimary,
+                ),
+              ),
+            ),
+            if (!emg.hasResponder && !emg.allContactsExhausted)
+              TextButton.icon(
+                onPressed: onNextContact,
+                icon: const Icon(Icons.skip_next_rounded, size: 18),
+                label: Text(l10n.nextContactTestBtn),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < contacts.length; i++) ...[
+          _EscalationTimelineRow(
+            numberLabel: l10n.digits(i + 1),
+            contact: contacts[i],
+            status: emg.statusForIndex(i),
+            onTap: () => onSelectResponder(contacts[i], i),
+          ),
+          if (i < contacts.length - 1) const SizedBox(height: 10),
+        ],
+        const SizedBox(height: 16),
+        if (emg.hasResponder)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: c.successSurface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: c.successBorder, width: 1.5),
+            ),
+            child: Text(
+              l10n.helpRespondedBanner(emg.connectedContactName!),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: c.success,
+              ),
+            ),
+          )
+        else if (emg.allContactsExhausted)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: c.emergencySurface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: c.emergencyBorder, width: 1.5),
+            ),
+            child: Text(
+              l10n.emsFallbackWarning,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: c.emergency,
+              ),
+            ),
+          ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 58,
+          child: OutlinedButton(
+            onPressed: onCancel,
+            style: OutlinedButton.styleFrom(
+              backgroundColor: c.surface,
+              shape: const StadiumBorder(),
+            ),
+            child: Text(l10n.imOkayCancelActive),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EscalationTimelineRow extends StatelessWidget {
+  const _EscalationTimelineRow({
+    required this.numberLabel,
+    required this.contact,
     required this.status,
-    required this.isDark,
     required this.onTap,
   });
 
-  final String priorityArabic;
-  final String name;
-  final String relation;
-  final String statusText;
+  final String numberLabel;
+  final EmergencyContactEntity contact;
   final ContactCallStatus status;
-  final bool isDark;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final isCalling = status == ContactCallStatus.calling;
-    final isConnected = status == ContactCallStatus.connected;
-    final primaryColor = isDark
-        ? AppColorsDark.primary
-        : AppColors.rafiqPrimary;
-    final textPrimary = isDark
-        ? AppColorsDark.textPrimary
-        : AppColors.textPrimary;
-    final textSecondary = isDark
-        ? AppColorsDark.textSecondary
-        : AppColors.textSecondary;
-    final borderColor = isDark ? AppColorsDark.cardBorder : AppColors.cardBorder;
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
 
-    final Color cardBg;
-    final Color cardBorder;
-    final Color chipBg;
-    final Color chipFg;
+    final (
+      Color cardBorder,
+      Color circleFill,
+      Color circleText,
+      Color badgeBg,
+      Color badgeFg,
+      String badgeText,
+    ) = switch (status) {
+      ContactCallStatus.responded => (
+        c.success,
+        c.successSurface,
+        c.success,
+        c.successSurface,
+        c.success,
+        l10n.contactStatusResponded,
+      ),
+      ContactCallStatus.calling => (
+        c.primary,
+        c.primaryContainer,
+        c.primary,
+        c.primaryContainer,
+        c.primary,
+        l10n.contactStatusCalling,
+      ),
+      ContactCallStatus.noAnswer => (
+        c.emergencyBorder,
+        c.emergencySurface,
+        c.emergency,
+        c.emergencySurface,
+        c.emergency,
+        l10n.contactStatusNoAnswer,
+      ),
+      ContactCallStatus.notCalledYet => (
+        c.cardBorder,
+        c.surface,
+        c.textSecondary,
+        c.surfaceVariant,
+        c.textSecondary,
+        l10n.contactStatusWaiting,
+      ),
+    };
 
-    if (isConnected) {
-      cardBg = isDark ? AppColorsDark.successLight : AppColors.successLight;
-      cardBorder = AppColors.success;
-      chipBg = AppColors.success;
-      chipFg = Colors.white;
-    } else if (isCalling) {
-      cardBg = isDark
-          ? AppColorsDark.primaryContainer
-          : AppColors.rafiqPrimaryTint;
-      cardBorder = primaryColor;
-      chipBg = primaryColor;
-      chipFg = Colors.white;
-    } else {
-      cardBg = isDark ? AppColorsDark.surfaceVariant : const Color(0xFFF8FAFF);
-      cardBorder = borderColor;
-      chipBg = isDark ? AppColorsDark.surface : Colors.white;
-      chipFg = textSecondary;
-    }
-
-    return Semantics(
-      button: true,
-      label: 'الأولوية $priorityArabic $name $relation - $statusText',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
           decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: cardBorder,
-              width: (isCalling || isConnected) ? 2.0 : 1.4,
+            color: circleFill,
+            shape: BoxShape.circle,
+            border: Border.all(color: cardBorder, width: 1.6),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            numberLabel,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: circleText,
             ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: (isCalling || isConnected) ? chipBg : borderColor,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  priorityArabic,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: (isCalling || isConnected)
-                        ? Colors.white
-                        : textPrimary,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: SafeTap(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onTap,
+            child: RafiqFrostedCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              borderRadius: 18,
+              borderColor: cardBorder,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          contact.name,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          contact.relation,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: cardBorder.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      badgeText,
                       style: TextStyle(
-                        fontSize: 18,
+                        fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: textPrimary,
+                        color: badgeFg,
                       ),
                     ),
-                    Text(
-                      relation,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: chipBg,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: cardBorder),
-                ),
-                child: Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: chipFg,
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
