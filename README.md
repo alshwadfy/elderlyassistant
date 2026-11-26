@@ -1,10 +1,10 @@
-# Rafiq (رفيق) — AI Elderly Assistant (Mobile Client)
+# Rafiq (رفيق) — AI Elderly Assistant (Dual-Role Flutter Client · Figma v4)
 
-A voice-first mobile companion engineered specifically for older adults and family caregivers, built with accessibility-first principles, large touch targets, and bilingual (Arabic/English) support.
+A voice-first Dual-Role Flutter mobile application serving both **Older Adults** and **Family Caregivers**, built to the **Figma v4 (`223:2` Frosted Glass)** specification with Google Maps integration, hardware tactile vibrations, hand-tremor double-tap guards, WCAG AAA accessibility, offline `Cairo` Arabic typography, and real-time Socket.io synchronization.
 
-> **Graduation Project** | Alexandria National University (Faculty of Engineering)  
-> **Team Size**: 4 members (Led team of 4 and built the entire Flutter client)  
-> **Repository Scope**: Complete Flutter Mobile Client Application
+> **Graduation Project** | Alexandria National University  
+> **Figma Design (v4 Frosted Glass Day & Night)**: [رفيق — Rafiq redesign v4](https://www.figma.com/design/XLkhepKoILMkrrjC8dFREm/%D8%B1%D9%81%D9%8A%D9%82-%E2%80%94-Rafiq-redesign--Day---Night-?node-id=223-2)  
+> **Backend & AI Integration Contract**: [docs/BACKEND_AND_AI_REQUIREMENTS.md](docs/BACKEND_AND_AI_REQUIREMENTS.md)
 
 ---
 
@@ -12,85 +12,34 @@ A voice-first mobile companion engineered specifically for older adults and fami
 
 | Layer | Technology | Usage in Codebase |
 | :--- | :--- | :--- |
-| **Framework** | Flutter (Dart 3) | Cross-platform mobile client |
-| **State Management** | **Flutter Bloc** (`v9.1.1`) & **Cubit** | `EmergencyBloc`, `WayHomeCubit`, `FamilyCubit`, `CaregiverRequestsCubit`, `AppSettingsCubit` |
-| **Real-Time Gateway** | **Socket.io Client** (`v3.0.2`) | Real-time event streaming and live connection handling (`SocketService`) |
-| **Localization** | `flutter_localizations` | Native Arabic and English support (`AppLocalizations`) |
-| **Design System** | Custom Material 3 | High-contrast themes, dynamic system font scaling, large touch targets |
+| **Framework** | Flutter (`Dart ^3.8.1`) | Cross-platform Android & iOS mobile client (+ Desktop/Web preview) |
+| **Architecture** | Feature-Based Clean (`domain / data / presentation`) | Pure `Equatable` entities, abstract repositories, sync broadcast streams |
+| **State Management** | `flutter_bloc` (`^9.1.1`) + `bloc_concurrency` | `EmergencyBloc`, `VoiceAssistantBloc` (`droppable()`), and reactive `Cubit`s |
+| **Maps & Location** | `google_maps_flutter` (`^2.19.0`) + `geolocator` (`^14.1.2`) | `RafiqMapView` (polylines, pins, 150m safe-zone geofence, night map style) |
+| **Haptics & Tremor Guard** | `vibration` (`^3.2.1`) + `TapThrottle` / `SafeTap` / `SafeNavigator` | Custom SOS/medicine/navigation waveforms + `500ms` double-tap tremor guard |
+| **Networking & Real-Time** | `http` (`^1.3.0`) + `socket_io_client` (`^3.0.2`) | Pooled `RafiqApiClient` (`Result<T>`) + `SocketService` live event streams |
+| **Persistence & L10n** | `shared_preferences` (`^2.5.3`) + `AppLocalizations` | Persisted session/accessibility + full Arabic (RTL) & English switching |
 
 ---
 
-## ✨ Features Implemented in `lib/`
+## ✨ Implemented Modules (`lib/features/`)
 
-### 1. 🚨 15-Second Emergency SOS Countdown (`features/emergency`)
-- **`EmergencyBloc` FSM**: Event-driven finite state machine managing the 15-second cancelable countdown timer.
-- Protects seniors against accidental false triggers (e.g. hand tremors) with prominent cancel and instant-dispatch buttons.
-- State-managed session transitions: `EmergencySessionStarted` → `EmergencyCountdownTicked` → `EmergencyDispatchedImmediately` or `EmergencyCancelled`.
-
-### 2. 🧭 "Way Home" Walking Directional Assistant (`features/way_home`)
-- **`WayHomeCubit`**: Step-by-step directional walking guidance designed for elders experiencing spatial disorientation.
-- High-contrast directional cues, remaining distance calculations, and step advancement (`WayHomeStep`).
-
-### 3. 💊 Medication & Daily Reminders (`features/reminders`)
-- Daily timeline separated into morning, afternoon, and evening medication schedules.
-- Card-based reminder items with one-tap status toggling (`pending` / `completed`).
-- Add and delete reminder flows handled reactively.
-
-### 4. 🎙️ Conversational Voice Dialogue UI (`features/voice_assistant`)
-- Senior-centric conversational chat interface with oversized text bubbles and audio state feedback cues.
-- Dialogue layout tailored for elder readability.
-
-### 5. 👨‍👩‍👧 Family Circle & Caregiver Coordination (`features/emergency`)
-- **`FamilyCubit` & `CaregiverRequestsCubit`**: Caregiver connection listing, approval workflow, and one-tap emergency contact calling.
-
-### 6. 🏥 Healthcare & Doctor Appointments (`features/doctors`)
-- Directory listing and specialty search for medical clinics and hospitals.
-- Appointment scheduling view and status tracking.
-
-### 7. ♿ Accessibility-First System (`core/theme` & `core/widgets`)
-- Dynamic font scaling up to 145% wrapped seamlessly around the app's `MediaQuery`.
-- `AccessibilityFloatingButton` for instant on-screen accessibility adjustments.
-- Minimum 48–60dp touch targets across all interactive buttons (`AccessibleButton`).
-
-### 8. 🔌 Real-Time Connectivity (`core/socket`)
-- Centralized `SocketService` managing connection states, reconnects, event streams, and real-time status banners.
+1. **`auth/` (Figma v4 Phone-First)** — Frosted-sky Landing, Phone + Password Login (`223:52`), Dual-Role Phone Registration (`223:166`), 6-Box SMS OTP Verification (`223:238`), Phone Password Recovery (`223:134`), Permissions & Privacy (`223:281`), and Voice Persona Onboarding (`223:879`).
+2. **`home/`** — Elder 3-tab shell (`الرئيسية | اسأل مساعدك 🎙 | حسابي`) with top-bar SOS pill, frosted hero due-medication card, 2×2 quick actions, and daily schedule (`223:343`).
+3. **`voice_assistant/`** — Conversational Arabic/English assistant handling all 8 intents (`LOG_DOSE`, `CREATE_REMINDER`, `CHECK_REMINDERS`, `FIND_HOSPITAL`, `CALL_FAMILY`, `WAY_HOME`, `EMERGENCY`, `GENERAL_QUESTION`).
+4. **`medications/`** — Segmented Medication & Routine manager (`اليوم | كل الأدوية | السجل`) with bottle pill stock tracking, low-stock alerts, and `DoseLoggedBy.familyAssisted` audit tags.
+5. **`emergency/`** — 15-second cancelable SOS countdown with `sosTick` / `sosCriticalAlert` hardware vibrations, live Google Maps GPS sharing, race-safe cancellation, and sequential priority escalation (`1. فاطمة -> 2. طارق -> 3. منى`).
+6. **`healthcare/` & `way_home/`** — Google Maps Nearby Hospitals (`223:436`), Next Visit (`223:989`), and step-by-step Way Home walking polyline guidance (`117:1608`).
+7. **`family/` (All 15 Figma v4 Caregiver Screens)** — Reassurance Dashboard (`لوحة الطمأنينة` `223:3584` with `2×2` Bento grid & elder switcher), Medications & Stock Manager (`223:3687`), Add/Edit Medication (`223:4313`), Medical Visits List (`223:4373`), Add/Edit Visit (`223:3805`), Incoming SOS (`223:3876`), Active SOS Driving Route (`223:4511`), Safe Location Geofence (`117:4763`), Weekly Report (`223:4041`), 4-Tab Notifications Center (`223:4237`), Priority Reordering & Permissions (`223:3924`), Account Linking (`223:4176`), Senior Medical Card & Editor (`223:4587` / `223:4930`), and Caregiver Settings (`223:4636`).
+8. **`settings/`** — Profile, Auto/Day/Night Appearance, Font & High-Contrast preview, Voice Persona & Speed, and Medicine Alert vibration testing.
 
 ---
 
-## 👨‍💻 My Role & Contribution (Ezz Al-Din)
+## 🚀 Verification & Run
 
-- **Team Leadership**: Led a multidisciplinary graduation project team of four members.
-- **Complete Mobile Client**: Architected and built the entire Flutter mobile application from the ground up.
-- **State Management**: Designed and implemented the complete Bloc/Cubit reactive state layer (`EmergencyBloc`, `WayHomeCubit`, `FamilyCubit`, `CaregiverRequestsCubit`, `AppSettingsCubit`).
-- **UI/UX & Accessibility Engineering**: Translated Figma specifications into production Flutter widgets, implementing the accessibility font scaling system and high-contrast UI themes.
-- **Real-Time Integration**: Integrated the client-side Socket.io service layer for real-time caregiver synchronization.
-
----
-
-## 🔮 Out of Scope / Backend Roadmap
-
-The mobile client interface is ready to connect to upstream external services:
-- **Arabic Speech-to-Intent Pipeline**: Backend Arabic Natural Language Understanding (NLU) microservice for voice intent processing.
-- **Automated Telephony Call Dispatch**: Backend telecom service for automated multi-contact phone call escalation.
-
----
-
-## 🚀 Running the App
-
-### Prerequisites
-- Flutter SDK `^3.8.1` / Dart `^3.8.1`
-- Android Studio / VS Code with Flutter extension
-- Android Emulator or physical device
-
-### Installation
 ```bash
-# 1. Clone repository
-git clone https://github.com/alshwadfy/elderlyassistant.git
-cd elderlyassistant
-
-# 2. Fetch dependencies
 flutter pub get
-
-# 3. Run application
-flutter run
+flutter analyze
+flutter test -r expanded
+flutter run --dart-define=GOOGLE_MAPS_API_KEY=<YOUR_KEY>
 ```
