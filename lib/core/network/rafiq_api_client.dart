@@ -16,6 +16,7 @@ class AiVoiceApiResponse extends Equatable {
     required this.intent,
     required this.entities,
     required this.responseText,
+    this.clientAction,
     this.doseLogged = false,
     this.medicationName,
     this.nextDoseTime,
@@ -27,6 +28,11 @@ class AiVoiceApiResponse extends Equatable {
   final String intent;
   final Map<String, dynamic> entities;
   final String responseText;
+
+  /// Optional explicit command envelope telling the mobile client which local
+  /// Cubit / OS process to execute (e.g. `DIAL_PHONE`, `ADD_REMINDER`,
+  /// `CHECK_APPOINTMENTS`, `LOG_DOSE`, `OPEN_SCREEN`, `TRIGGER_SOS`).
+  final Map<String, dynamic>? clientAction;
   final bool doseLogged;
   final String? medicationName;
   final String? nextDoseTime;
@@ -41,15 +47,24 @@ class AiVoiceApiResponse extends Equatable {
         ? rawEntities.map((k, v) => MapEntry(k.toString(), v))
         : <String, dynamic>{};
 
+    final rawAction = json['client_action'];
+    final clientAction = rawAction is Map<String, dynamic>
+        ? rawAction
+        : rawAction is Map
+        ? rawAction.map((k, v) => MapEntry(k.toString(), v))
+        : null;
+
     return AiVoiceApiResponse(
       transcript: (json['transcript'] ?? '').toString(),
       intent: (json['intent'] ?? 'GENERAL_QUESTION').toString(),
       entities: entities,
+      clientAction: clientAction,
       responseText: (json['response_text'] ?? json['reply_text'] ?? '')
           .toString(),
       doseLogged: json['dose_logged'] == true,
       medicationName: entities['medication']?.toString(),
-      nextDoseTime: json['next_dose_time']?.toString(),
+      nextDoseTime: (json['next_dose_time'] ?? entities['time_label'])
+          ?.toString(),
       specialtyFilter: entities['specialty']?.toString(),
       audioUrl: (json['audio_url'] ?? json['tts_audio_url'])?.toString(),
     );
@@ -60,6 +75,7 @@ class AiVoiceApiResponse extends Equatable {
     transcript,
     intent,
     entities,
+    clientAction,
     responseText,
     doseLogged,
     medicationName,
@@ -281,6 +297,32 @@ class RafiqApiClient {
       );
     }
 
+    // 3.5 CHECK_APPOINTMENTS intent (query upcoming medical visits / doctor appointments)
+    if (normalized.contains('زيارت') ||
+        normalized.contains('زياره') ||
+        normalized.contains('موعد الطبيب') ||
+        normalized.contains('موعد الدكتور') ||
+        normalized.contains('مواعيدي الطبيه') ||
+        normalized.contains('حجز') ||
+        normalized.contains('ميعاد الدكتور') ||
+        normalized.contains('appointment') ||
+        normalized.contains('next visit')) {
+      return Success(
+        AiVoiceApiResponse(
+          transcript: spokenText,
+          intent: 'CHECK_APPOINTMENTS',
+          entities: const {'scope': 'upcoming'},
+          clientAction: const {
+            'type': 'QUERY_LOCAL_STATE',
+            'target': 'upcoming_visits',
+          },
+          responseText: isArabic
+              ? 'إليك تفاصيل زيارتك الطبية القادمة المسجّلة من العائلة.'
+              : 'Here are the details of your upcoming family-recorded medical visit.',
+        ),
+      );
+    }
+
     // 4. LOG_DOSE intent (extracts actual requested medication!)
     if (normalized.contains('اخذت') ||
         normalized.contains('شربت') ||
@@ -380,9 +422,11 @@ class RafiqApiClient {
       );
     }
 
-    // 5. CALL_FAMILY intent
+    // 5. CALL_FAMILY intent (extracts specific requested person or relation!)
     if (normalized.contains('اتصل') ||
+        normalized.contains('كلم') ||
         normalized.contains('ابنت') ||
+        normalized.contains('بنتي') ||
         normalized.contains('ابن') ||
         normalized.contains('فاطم') ||
         normalized.contains('طارق') ||
@@ -390,14 +434,42 @@ class RafiqApiClient {
         normalized.contains('عائل') ||
         normalized.contains('family') ||
         normalized.contains('call')) {
+      String? targetName;
+      String? targetRelation;
+      if (normalized.contains('طارق') || normalized.contains('tarek')) {
+        targetName = 'طارق';
+        targetRelation = 'الابن';
+      } else if (normalized.contains('مني') || normalized.contains('mona')) {
+        targetName = 'منى';
+        targetRelation = 'الابنة';
+      } else if (normalized.contains('فاطم') || normalized.contains('fatima')) {
+        targetName = 'فاطمة';
+        targetRelation = 'الابنة';
+      } else if (normalized.contains('ابني') || normalized.contains('son')) {
+        targetRelation = 'الابن';
+      } else if (normalized.contains('ابنت') ||
+          normalized.contains('بنتي') ||
+          normalized.contains('daughter')) {
+        targetRelation = 'الابنة';
+      }
+
+      final displayWho = targetName ?? contactName;
       return Success(
         AiVoiceApiResponse(
           transcript: spokenText,
           intent: 'CALL_FAMILY',
-          entities: {'contact_name': contactName, 'relation': 'الابنة'},
+          entities: {
+            if (targetName != null) 'contact_name': targetName,
+            if (targetRelation != null) 'relation': targetRelation,
+          },
+          clientAction: {
+            'type': 'DIAL_PHONE',
+            if (targetName != null) 'contact_name': targetName,
+            if (targetRelation != null) 'relation': targetRelation,
+          },
           responseText: isArabic
-              ? 'جارٍ الاتصال بـ $contactName الآن على الرقم المسجّل.'
-              : 'Calling $contactName now on their saved number.',
+              ? 'جارٍ الاتصال بـ $displayWho الآن على الرقم المسجّل.'
+              : 'Calling $displayWho now on their saved number.',
         ),
       );
     }

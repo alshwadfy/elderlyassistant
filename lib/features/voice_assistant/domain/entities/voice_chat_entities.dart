@@ -1,11 +1,26 @@
 import 'package:equatable/equatable.dart';
 import '../../../healthcare/domain/entities/hospital_entity.dart';
+import '../../../healthcare/domain/entities/visit_plan_entity.dart';
 
 enum VoiceAssistantStatus { idle, listening, processing, speaking }
 
-enum ChatBubbleKind { assistant, user, doseLogged, doctors, familyCall, error }
+enum ChatBubbleKind {
+  assistant,
+  user,
+  doseLogged,
+  doctors,
+  familyCall,
+  appointmentInfo,
+  error,
+}
 
-enum VoiceNavigationEffect { none, openEmergency, openWayHome }
+enum VoiceNavigationEffect {
+  none,
+  openEmergency,
+  openWayHome,
+  openNextVisit,
+  dialPhone,
+}
 
 class ChatBubble extends Equatable {
   const ChatBubble({
@@ -14,6 +29,8 @@ class ChatBubble extends Equatable {
     this.timeLabel = '',
     this.badgeTitle,
     this.doctors = const [],
+    this.actionPhone,
+    this.visitPlan,
   });
 
   final ChatBubbleKind kind;
@@ -21,9 +38,19 @@ class ChatBubble extends Equatable {
   final String timeLabel;
   final String? badgeTitle;
   final List<HospitalEntity> doctors;
+  final String? actionPhone;
+  final VisitPlanEntity? visitPlan;
 
   @override
-  List<Object?> get props => [kind, text, timeLabel, badgeTitle, doctors];
+  List<Object?> get props => [
+    kind,
+    text,
+    timeLabel,
+    badgeTitle,
+    doctors,
+    actionPhone,
+    visitPlan,
+  ];
 }
 
 class VoiceAssistantState extends Equatable {
@@ -32,24 +59,31 @@ class VoiceAssistantState extends Equatable {
     required this.history,
     this.currentTranscript = '',
     this.navigationEffect = VoiceNavigationEffect.none,
+    this.pendingDialPhone,
   });
 
   final VoiceAssistantStatus status;
   final List<ChatBubble> history;
   final String currentTranscript;
   final VoiceNavigationEffect navigationEffect;
+  final String? pendingDialPhone;
 
   VoiceAssistantState copyWith({
     VoiceAssistantStatus? status,
     List<ChatBubble>? history,
     String? currentTranscript,
     VoiceNavigationEffect? navigationEffect,
+    String? pendingDialPhone,
+    bool clearPendingDialPhone = false,
   }) {
     return VoiceAssistantState(
       status: status ?? this.status,
       history: history ?? this.history,
       currentTranscript: currentTranscript ?? this.currentTranscript,
       navigationEffect: navigationEffect ?? this.navigationEffect,
+      pendingDialPhone: clearPendingDialPhone
+          ? null
+          : (pendingDialPhone ?? this.pendingDialPhone),
     );
   }
 
@@ -59,5 +93,6 @@ class VoiceAssistantState extends Equatable {
     history,
     currentTranscript,
     navigationEffect,
+    pendingDialPhone,
   ];
 }

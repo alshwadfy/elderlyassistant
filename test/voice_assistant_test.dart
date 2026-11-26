@@ -54,14 +54,36 @@ void main() {
         expect(lastDoctorsBubble.doctors.length, equals(1));
         expect(lastDoctorsBubble.doctors.first.name, equals('مستشفى الأمل'));
 
-        // 3. CALL_FAMILY mentions live Priority #1 (`فاطمة`)
+        // 3. CALL_FAMILY resolves requested contact (`طارق`) & emits dialPhone effect
         final idle3 = _waitForIdle(bloc);
-        bloc.add(const VoiceCommandSubmitted('اتصل بعائلتي'));
+        bloc.add(const VoiceCommandSubmitted('اتصل بطارق'));
         await idle3;
         final callBubble = bloc.state.history.lastWhere(
           (b) => b.kind == ChatBubbleKind.familyCall,
         );
-        expect(callBubble.text, contains('فاطمة'));
+        expect(callBubble.text, contains('طارق'));
+        expect(callBubble.actionPhone, equals('+20 11 9876 5432'));
+        expect(
+          bloc.state.navigationEffect,
+          equals(VoiceNavigationEffect.dialPhone),
+        );
+        expect(bloc.state.pendingDialPhone, equals('+20 11 9876 5432'));
+        bloc.add(const VoiceNavigationEffectCleared());
+        await Future<void>.delayed(Duration.zero);
+        expect(bloc.state.pendingDialPhone, isNull);
+
+        // 3B. CHECK_APPOINTMENTS queries upcoming VisitPlanEntity from HealthcareRepository
+        final idle3b = _waitForIdle(bloc);
+        bloc.add(
+          const VoiceCommandSubmitted('متى موعد زيارتي القادمة للطبيب؟'),
+        );
+        await idle3b;
+        final apptBubble = bloc.state.history.lastWhere(
+          (b) => b.kind == ChatBubbleKind.appointmentInfo,
+        );
+        expect(apptBubble.text, contains('مستشفى الأمل'));
+        expect(apptBubble.text, contains('د. كريم نبيل'));
+        expect(apptBubble.visitPlan?.companionName, equals('فاطمة أحمد'));
 
         // 4. WAY_HOME & EMERGENCY emit navigation effects
         final idle4 = _waitForIdle(bloc);

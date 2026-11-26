@@ -3,10 +3,13 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/network/rafiq_api_client.dart';
+import '../../../../core/utils/arabic_digits.dart';
 import '../../../../core/utils/date_formatters.dart';
 import '../../../family/data/repositories/family_repository_impl.dart';
+import '../../../family/domain/entities/emergency_contact_entity.dart';
 import '../../../family/domain/repositories/family_repository.dart';
 import '../../../healthcare/data/repositories/healthcare_repository_impl.dart';
+import '../../../healthcare/domain/entities/visit_plan_entity.dart';
 import '../../../healthcare/domain/repositories/healthcare_repository.dart';
 import '../../../medications/domain/entities/reminder_entity.dart';
 import '../../../medications/domain/repositories/medication_repository.dart';
@@ -140,9 +143,47 @@ class VoiceAssistantBloc
     VoiceNavigationEffectCleared event,
     Emitter<VoiceAssistantState> emit,
   ) {
-    if (state.navigationEffect != VoiceNavigationEffect.none) {
-      emit(state.copyWith(navigationEffect: VoiceNavigationEffect.none));
+    if (state.navigationEffect != VoiceNavigationEffect.none ||
+        state.pendingDialPhone != null) {
+      emit(
+        state.copyWith(
+          navigationEffect: VoiceNavigationEffect.none,
+          clearPendingDialPhone: true,
+        ),
+      );
     }
+  }
+
+  EmergencyContactEntity? _resolveRequestedContact(
+    Map<String, dynamic> entities,
+  ) {
+    final contacts = _familyRepository.currentContacts;
+    if (contacts.isEmpty) return null;
+
+    final rawName = ArabicDigits.normalizeArabicSearch(
+      (entities['contact_name'] ?? '').toString(),
+    );
+    final rawRelation = ArabicDigits.normalizeArabicSearch(
+      (entities['relation'] ?? '').toString(),
+    );
+
+    if (rawName.isNotEmpty) {
+      for (final c in contacts) {
+        final normName = ArabicDigits.normalizeArabicSearch(c.name);
+        if (normName.contains(rawName) || rawName.contains(normName)) {
+          return c;
+        }
+      }
+    }
+    if (rawRelation.isNotEmpty) {
+      for (final c in contacts) {
+        final normRel = ArabicDigits.normalizeArabicSearch(c.relation);
+        if (normRel.contains(rawRelation) || rawRelation.contains(normRel)) {
+          return c;
+        }
+      }
+    }
+    return contacts.first;
   }
 
   Future<void> _onCommandSubmitted(
@@ -195,6 +236,7 @@ class VoiceAssistantBloc
 
       final newBubbles = <ChatBubble>[...updatedWithUser];
       var navEffect = VoiceNavigationEffect.none;
+      String? dialPhoneTarget;
 
       result.fold(
         onSuccess: (aiResult) {
@@ -221,6 +263,7 @@ class VoiceAssistantBloc
                 repeatPattern: event.isArabic ? 'يومياً' : 'Daily',
                 status: ReminderStatus.pending,
                 startDate: DateTime.now(),
+                remainingPills: 30,
               ),
             );
             newBubbles.add(
@@ -233,6 +276,40 @@ class VoiceAssistantBloc
                 timeLabel: replyTime,
               ),
             );
+          } else if (aiResult.intent == 'CHECK_APPOINTMENTS') {
+            final upcomingVisit = _healthcareRepository.currentVisits
+                .where(
+                  (v) =>
+                      v.elderId == event.userId &&
+                      v.status == VisitStatus.upcoming,
+                )
+                .firstOrNull;
+            if (upcomingVisit == null) {
+              newBubbles.add(
+                ChatBubble(
+                  kind: ChatBubbleKind.assistant,
+                  text: event.isArabic
+                      ? 'لا توجد زيارات طبية قادمة مسجّلة لك حالياً.'
+                      : 'You have no upcoming medical visits scheduled right now.',
+                  timeLabel: replyTime,
+                ),
+              );
+            } else {
+              final summary = event.isArabic
+                  ? 'زيارتك القادمة في ${upcomingVisit.hospitalName} مع ${upcomingVisit.doctorName} (${upcomingVisit.specialty}) يوم ${upcomingVisit.dateLabelAr} الساعة ${upcomingVisit.timeLabelAr}. المرافق: ${upcomingVisit.companionName}.'
+                  : 'Your next visit is at ${upcomingVisit.hospitalName} with ${upcomingVisit.doctorName} on ${upcomingVisit.dateLabelEn} at ${upcomingVisit.timeLabelEn}. Companion: ${upcomingVisit.companionName}.';
+              newBubbles.add(
+                ChatBubble(
+                  kind: ChatBubbleKind.appointmentInfo,
+                  badgeTitle: event.isArabic
+                      ? '📅 الزيارة الطبية القادمة'
+                      : '📅 Next Medical Visit',
+                  text: summary,
+                  visitPlan: upcomingVisit,
+                  timeLabel: replyTime,
+                ),
+              );
+            }
           } else if (aiResult.intent == 'CHECK_REMINDERS') {
             final pending = _medicationRepository.currentReminders
                 .where((r) => r.elderId == event.userId && r.isPending)
@@ -303,13 +380,23 @@ class VoiceAssistantBloc
               );
             }
           } else if (aiResult.intent == 'CALL_FAMILY') {
+            final matchedContact = _resolveRequestedContact(aiResult.entities);
+            final label = matchedContact != null
+                ? '${matchedContact.name} (${matchedContact.relation})'
+                : primaryContactLabel;
+            final phone = matchedContact?.phone ?? '+20 10 1234 5678';
+            dialPhoneTarget = phone;
+            navEffect = VoiceNavigationEffect.dialPhone;
             newBubbles.add(
               ChatBubble(
                 kind: ChatBubbleKind.familyCall,
                 badgeTitle: event.isArabic
-                    ? '📞 اتصال بالعائلة · $primaryContactLabel'
-                    : '📞 Calling Family · $primaryContactLabel',
-                text: aiResult.responseText,
+                    ? '📞 اتصال بالعائلة · $label'
+                    : '📞 Calling Family · $label',
+                text: event.isArabic
+                    ? 'جارٍ الاتصال بـ ${matchedContact?.name ?? primaryContact?.name ?? "فاطمة"} الآن ($phone).'
+                    : 'Calling ${matchedContact?.name ?? primaryContact?.name ?? "Fatima"} now ($phone).',
+                actionPhone: phone,
                 timeLabel: replyTime,
               ),
             );
@@ -362,6 +449,8 @@ class VoiceAssistantBloc
           status: VoiceAssistantStatus.speaking,
           history: newBubbles,
           navigationEffect: navEffect,
+          pendingDialPhone: dialPhoneTarget,
+          clearPendingDialPhone: dialPhoneTarget == null,
         ),
       );
 

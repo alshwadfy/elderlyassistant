@@ -542,6 +542,10 @@ Must accept **both**:
     "medication": "ميتفورمين المساء",
     "time": "2026-10-23T19:02:00Z"
   },
+  "client_action": {
+    "type": "LOG_DOSE",
+    "medication": "ميتفورمين المساء"
+  },
   "response_text": "رائع يا حسن! سُجّلت جرعة ميتفورمين المساء.",
   "dose_logged": true,
   "next_dose_time": "8:00 ص",
@@ -549,17 +553,34 @@ Must accept **both**:
 }
 ```
 
-### 5.3 All 8 Intents & Entity Contracts Required by Mobile (`VoiceAssistantBloc`)
+### 5.2B How the AI Tells the Mobile App to Execute Actions (Client Action Dispatch Protocol)
+The AI service **never** needs direct access to the phone's OS or UI. Instead, FastAPI returns a structured **`intent` + `entities` + `client_action`** JSON command inside `POST /ai/process-voice`. When the Flutter `VoiceAssistantBloc` receives that JSON, it dispatches the corresponding local repository mutation, OS launcher, or screen navigation automatically:
+
+1. **Calling Someone (`CALL_FAMILY` / `DIAL_PHONE`):**
+   - Elder says: *«اتصل بطارق»* or *«كلمي ابنتي فاطمة»*.
+   - AI returns: `"intent": "CALL_FAMILY"`, `"entities": { "contact_name": "طارق", "relation": "الابن" }`, `"client_action": { "type": "DIAL_PHONE", "contact_name": "طارق" }`.
+   - Mobile `VoiceAssistantBloc` looks up `"طارق"` in `FamilyRepository.currentContacts`, attaches `+20 11 9876 5432`, emits `VoiceNavigationEffect.dialPhone`, and `VoiceAssistantScreen` immediately invokes `ExternalLauncherService.dialPhone('tel:+201198765432')` while displaying a tap-to-redial card.
+2. **Adding a Reminder (`CREATE_REMINDER` / `ADD_REMINDER`):**
+   - Elder says: *«ذكّرني بفيتامين د الساعة 5 مساءً»*.
+   - AI returns: `"intent": "CREATE_REMINDER"`, `"entities": { "medication": "فيتامين د", "time_label": "5:00 م" }`, `"next_dose_time": "5:00 م"`.
+   - Backend persists the new row in PostgreSQL `Reminder` (and emits Socket.io `reminder_synced` to family caregivers), while Mobile `VoiceAssistantBloc` inserts the `ReminderEntity` directly into `MedicationRepository` so both `الرئيسية` and `أدويتي` update in `< 16ms` + triggers `VibrationService.confirm()`.
+3. **Checking Upcoming Appointments (`CHECK_APPOINTMENTS`):**
+   - Elder says: *«متى زيارتي القادمة؟»* or *«امتى ميعاد الدكتور؟»*.
+   - AI returns: `"intent": "CHECK_APPOINTMENTS"`, `"entities": { "scope": "upcoming" }`.
+   - Backend/AI can inject the elder's upcoming `VisitPlan` into `response_text`, **and** Mobile `VoiceAssistantBloc` reads `HealthcareRepository.currentVisits` (`status == upcoming`) to render an interactive `ChatBubbleKind.appointmentInfo` card (`مستشفى الأمل · د. كريم نبيل · المرافق: فاطمة أحمد`) that opens `NextVisitScreen` on tap.
+
+### 5.3 All 9 Intents & Entity Contracts Required by Mobile (`VoiceAssistantBloc`)
 
 | `intent` Enum (Exact String) | Example Egyptian Arabic / MSA Utterances | Required `entities` Keys | Mobile Action Triggered |
 | :--- | :--- | :--- | :--- |
 | `EMERGENCY` | «إلحقوني»، «مش قادر أتنفس»، «وقعت»، «أحتاج إسعاف طوارئ»، «تعبان جداً» | `{ "urgency": "high" }` | Immediately opens `EmergencyScreen` (`VoiceNavigationEffect.openEmergency`) & starts SOS |
 | `LOG_DOSE` | «أخذت حبة السكر»، «شربت دواء الضغط»، «تناولت ميتفورمين المساء»، «نعم أخذته» | `{ "medication": "<matched_title_or_null>" }` | Logs exact matched medication in `MedicationRepository` (refuses to guess if an unknown drug name is spoken!) |
-| `CREATE_REMINDER` | «ذكّرني بفيتامين د الساعة 5 مساءً»، «نبهني أشرب المية» | `{ "medication": "فيتامين د", "time_label": "5:00 م" }` | Inserts new `ReminderEntity` into Elder's schedule |
-| `CHECK_REMINDERS` | «ما هي أدويتي القادمة؟»، «فاضل إيه من أدوية النهاردة؟»، «موعد دوائي امتى؟» | `{}` | Lists pending reminders **without** marking any dose taken |
+| `CREATE_REMINDER` | «ذكّرني بفيتامين د الساعة 5 مساءً»، «نبهني أشرب المية» | `{ "medication": "فيتامين د", "time_label": "5:00 م" }` | Inserts new `ReminderEntity` into Elder's schedule & syncs to Family |
+| `CHECK_REMINDERS` | «ما هي أدويتي القادمة؟»، «فاضل إيه من أدوية النهاردة؟»، «موعد دوائي امتى؟» | `{}` | Lists pending medication reminders **without** marking any dose taken |
+| `CHECK_APPOINTMENTS` | «متى زيارتي القادمة؟»، «امتى موعد الطبيب؟»، «عندي حجز دكتور امتى؟» | `{ "scope": "upcoming" }` | Reads upcoming `VisitPlanEntity` (`HealthcareRepository`) & renders tappable appointment card -> `NextVisitScreen` |
 | `FIND_HOSPITAL` | «أين أقرب مستشفى للقلب؟»، «عايز دكتور عيون قريب» | `{ "specialty": "القلب" \| "العيون" \| "العظام" \| "الأسنان" \| "الجلدية" \| "عام" \| "الكل" }` | Renders interactive hospital cards filtered by `specialty` |
 | `WAY_HOME` | «ساعدني أرجع للبيت»، «أنا تائه»، «فين طريق المنزل؟» | `{ "destination": "home" }` | Opens `WayHomeScreen` (`VoiceNavigationEffect.openWayHome`) with Google Maps walking route |
-| `CALL_FAMILY` | «اتصل بابنتي»، «كلم فاطمة»، «اتصل بعائلتي» | `{ "contact_name": "فاطمة", "relation": "الابنة" }` | Renders family call bubble & dials saved number |
+| `CALL_FAMILY` | «اتصل بابنتي»، «كلم طارق»، «اتصل بعائلتي» | `{ "contact_name": "طارق", "relation": "الابن" }` | Matches requested family contact & launches OS phone dialer (`ExternalLauncherService.dialPhone`) |
 | `GENERAL_QUESTION` | «صباح الخير يا رفيق»، «إزيك النهاردة؟» | `{}` | Speaks warm conversational reassurance |
 
 ### 5.4 Critical AI Quality, Dialect & Safety Rules

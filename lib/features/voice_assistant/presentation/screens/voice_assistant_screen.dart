@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
+import '../../../../core/services/external_launcher_service.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
@@ -11,6 +12,7 @@ import '../../../../core/widgets/safe_tap.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
 import '../../../healthcare/domain/entities/hospital_entity.dart';
+import '../../../healthcare/presentation/screens/next_visit_screen.dart';
 import '../../../settings/presentation/cubit/app_settings_cubit.dart';
 import '../../../way_home/presentation/screens/way_home_screen.dart';
 import '../../presentation/bloc/voice_assistant_bloc.dart';
@@ -103,6 +105,15 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen> {
             VoiceNavigationEffect.openWayHome) {
           bloc.add(const VoiceNavigationEffectCleared());
           SafeNavigator.push(context, const WayHomeScreen());
+        } else if (state.navigationEffect ==
+            VoiceNavigationEffect.openNextVisit) {
+          bloc.add(const VoiceNavigationEffectCleared());
+          SafeNavigator.push(context, const NextVisitScreen());
+        } else if (state.navigationEffect == VoiceNavigationEffect.dialPhone &&
+            state.pendingDialPhone != null) {
+          final phone = state.pendingDialPhone!;
+          bloc.add(const VoiceNavigationEffectCleared());
+          ExternalLauncherService.of(context).dialPhone(phone);
         }
       },
       child: RafiqMeshScaffold(
@@ -537,49 +548,102 @@ class _VoiceBubbleCard extends StatelessWidget {
         );
 
       case ChatBubbleKind.familyCall:
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: c.primaryContainer,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: c.primary, width: 1.5),
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 20,
-                backgroundColor: c.primary,
-                child: const Icon(
-                  Icons.phone_in_talk_rounded,
-                  color: Colors.white,
-                  size: 20,
+        return SafeTap(
+          borderRadius: BorderRadius.circular(18),
+          onTap: bubble.actionPhone == null
+              ? null
+              : () {
+                  ExternalLauncherService.of(
+                    context,
+                  ).dialPhone(bubble.actionPhone!);
+                },
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: c.primaryContainer,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: c.primary, width: 1.5),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: c.primary,
+                  child: const Icon(
+                    Icons.phone_in_talk_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        bubble.badgeTitle ?? l10n.callBtn,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: c.primary,
+                        ),
+                      ),
+                      Text(
+                        bubble.text,
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+      case ChatBubbleKind.appointmentInfo:
+        return SafeTap(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => SafeNavigator.push(context, const NextVisitScreen()),
+          child: RafiqFrostedCard(
+            padding: const EdgeInsets.all(14),
+            borderRadius: 20,
+            borderColor: c.primary,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Text(
-                      bubble.badgeTitle ?? l10n.callBtn,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: c.primary,
+                    Icon(Icons.calendar_month_rounded, color: c.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        bubble.badgeTitle ?? l10n.nextVisitTitle,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: c.primary,
+                        ),
                       ),
                     ),
-                    Text(
-                      bubble.text,
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: c.textPrimary,
-                      ),
-                    ),
+                    Icon(Icons.chevron_right_rounded, color: c.primary),
                   ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  l10n.digits(bubble.text),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: c.textPrimary,
+                    height: 1.38,
+                  ),
+                ),
+              ],
+            ),
           ),
         );
 
