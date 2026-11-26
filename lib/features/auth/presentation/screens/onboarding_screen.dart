@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../../../core/providers/app_settings_provider.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/widgets/rafiq_sky_header.dart';
-import '../../../home/presentation/screens/home_shell_screen.dart';
 
-/// Meet Your Assistant Screen (`تعرّف على مساعدك` `#2:3` Day & `#7:4697` Night).
+import '../../../../core/l10n/app_localizations.dart';
+import '../../../../core/services/vibration_service.dart';
+import '../../../../core/theme/rafiq_colors.dart';
+import '../../../../core/widgets/rafiq_frosted_widgets.dart';
+import '../../../../core/widgets/rafiq_sky_header.dart';
+import '../../../../core/widgets/safe_tap.dart';
+import '../../../home/presentation/screens/elder_shell_screen.dart';
+import '../../../settings/domain/entities/app_settings.dart';
+import '../../../settings/presentation/cubit/app_settings_cubit.dart';
+import '../../domain/entities/auth_session.dart';
+import '../cubit/auth_cubit.dart';
+
+/// Meet Your Assistant (`223:879` `تعرّف على مساعدك`) with Frosted Glass cards & haptics.
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
 
@@ -15,143 +23,126 @@ class OnboardingScreen extends StatefulWidget {
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
   bool _isPlayingSample = true;
+  final TapThrottle _throttle = TapThrottle();
 
-  String _sampleQuoteFor(String persona) {
+  String _sampleQuoteFor(
+    VoicePersona persona,
+    String firstName,
+    bool isArabic,
+  ) {
     return switch (persona) {
-      'clear' => '«صباح الخير يا عادل. موعد حبة الضغط الساعة ٢:٠٠ م.»',
-      'family' => '«صباح النور يا عم عادل! طمئنّي عليك اليوم، أخذت دواءك؟»',
-      _ => '«صباح الخير يا عادل!»',
+      VoicePersona.clear =>
+        isArabic
+            ? '«صباح الخير يا $firstName. موعد حبة السكر الساعة 1:00 م.»'
+            : '“Good morning $firstName. Metformin is scheduled at 1:00 PM.”',
+      VoicePersona.family =>
+        isArabic
+            ? '«صباح النور يا عم $firstName! طمئنّي عليك اليوم، أخذت دواءك؟»'
+            : '“Good morning Uncle $firstName! Have you taken your morning dose?”',
+      VoicePersona.warm =>
+        isArabic
+            ? '«صباح الخير يا $firstName!»'
+            : '“Good morning, $firstName!”',
     };
   }
 
-  String _ctaTextFor(String persona) {
+  String _ctaTextFor(VoicePersona persona, AppLocalizations l10n) {
     return switch (persona) {
-      'clear' => 'تابع بالأسلوب الواضح والمباشر',
-      'family' => 'تابع بأسلوب فرد من العائلة',
-      _ => 'تابع بالأسلوب الدافئ واللطيف',
+      VoicePersona.clear => l10n.continueClearBtn,
+      VoicePersona.family => l10n.continueFamilyBtn,
+      VoicePersona.warm => l10n.continueWarmBtn,
     };
+  }
+
+  void _selectPersona(BuildContext context, VoicePersona persona) {
+    VibrationService.of(context).tap();
+    context.read<AppSettingsCubit>().setVoicePersona(persona);
+    setState(() => _isPlayingSample = true);
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
     final settings = context.watch<AppSettingsCubit>().state;
-    final notifier = context.read<AppSettingsCubit>();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final firstName = context.select<AuthCubit, String>(
+      (b) => b.state.firstName,
+    );
 
-    final bgColor = isDark ? AppColorsDark.background : AppColors.background;
-    final surfaceColor = isDark ? AppColorsDark.surface : AppColors.surface;
-    final textPrimary = isDark
-        ? AppColorsDark.textPrimary
-        : AppColors.textPrimary;
-    final textSecondary = isDark
-        ? AppColorsDark.textSecondary
-        : AppColors.textSecondary;
-    final primaryColor = isDark
-        ? AppColorsDark.primary
-        : AppColors.rafiqPrimary;
-
-    return Scaffold(
-      backgroundColor: bgColor,
+    return RafiqMeshScaffold(
       body: Column(
         children: [
           RafiqSkyHeader(
-            title: 'تعرّف على مساعدك',
-            subtitle: 'اختر صوتًا مريحًا لك.',
+            title: l10n.meetAssistantTitle,
+            subtitle: l10n.meetAssistantSub,
+            showSosPill: false,
             onBack: () => Navigator.of(context).maybePop(),
-            backLabel: 'رجوع',
+            backLabel: l10n.homeTab,
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Voice Option 1: `دافئ ولطيف` (`موصى به`)
-                  _VoicePersonaCard(
-                    title: 'دافئ ولطيف',
-                    badgeText: 'موصى به',
-                    description: 'هادئ وودود ومطمئن.',
-                    icon: Icons.favorite_rounded,
-                    isSelected: settings.voicePersona == 'warm',
-                    isDark: isDark,
-                    onSelect: () {
-                      notifier.setVoicePersona('warm');
-                      setState(() => _isPlayingSample = true);
-                    },
-                    onPlaySample: () {
-                      notifier.setVoicePersona('warm');
-                      setState(() => _isPlayingSample = true);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            '🔊 يعمل الآن (دافئ ولطيف): «صباح الخير يا عادل!»',
-                          ),
-                        ),
-                      );
-                    },
+                  Text(
+                    l10n.chooseAssistantStyle,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: c.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: 12),
-
-                  // Voice Option 2: `واضح ومباشر`
                   _VoicePersonaCard(
-                    title: 'واضح ومباشر',
-                    description: 'واضح ومختصر وسهل المتابعة.',
+                    title: l10n.voiceWarmTitle,
+                    badgeText: l10n.recommendedBadge,
+                    description: l10n.voiceWarmDesc,
+                    icon: Icons.mic_none_rounded,
+                    isSelected: settings.voicePersona == VoicePersona.warm,
+                    onSelect: () => _selectPersona(context, VoicePersona.warm),
+                    onPlaySample: () =>
+                        _selectPersona(context, VoicePersona.warm),
+                  ),
+                  const SizedBox(height: 12),
+                  _VoicePersonaCard(
+                    title: l10n.voiceClearTitle,
+                    description: l10n.voiceClearDesc,
                     icon: Icons.graphic_eq_rounded,
-                    isSelected: settings.voicePersona == 'clear',
-                    isDark: isDark,
-                    onSelect: () {
-                      notifier.setVoicePersona('clear');
-                      setState(() => _isPlayingSample = true);
-                    },
-                    onPlaySample: () {
-                      notifier.setVoicePersona('clear');
-                      setState(() => _isPlayingSample = true);
-                    },
+                    isSelected: settings.voicePersona == VoicePersona.clear,
+                    onSelect: () => _selectPersona(context, VoicePersona.clear),
+                    onPlaySample: () =>
+                        _selectPersona(context, VoicePersona.clear),
                   ),
                   const SizedBox(height: 12),
-
-                  // Voice Option 3: `أسلوب فرد من العائلة`
                   _VoicePersonaCard(
-                    title: 'أسلوب فرد من العائلة',
-                    description: 'قريب ودافئ كأنه من العائلة.',
-                    icon: Icons.people_alt_rounded,
-                    isSelected: settings.voicePersona == 'family',
-                    isDark: isDark,
-                    onSelect: () {
-                      notifier.setVoicePersona('family');
-                      setState(() => _isPlayingSample = true);
-                    },
-                    onPlaySample: () {
-                      notifier.setVoicePersona('family');
-                      setState(() => _isPlayingSample = true);
-                    },
+                    title: l10n.voiceFamilyTitle,
+                    description: l10n.voiceFamilyDesc,
+                    icon: Icons.groups_outlined,
+                    isSelected: settings.voicePersona == VoicePersona.family,
+                    onSelect: () =>
+                        _selectPersona(context, VoicePersona.family),
+                    onPlaySample: () =>
+                        _selectPersona(context, VoicePersona.family),
                   ),
                   const SizedBox(height: 14),
-
-                  // Active Voice Sample Bar (`يعمل الآن: دافئ ولطيف` `#2:78`)
                   if (_isPlayingSample)
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: surfaceColor,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: primaryColor.withValues(alpha: 0.45),
-                          width: 1.5,
-                        ),
-                      ),
+                    RafiqFrostedCard(
+                      padding: const EdgeInsets.all(14),
+                      borderRadius: 20,
+                      borderColor: c.primary.withValues(alpha: 0.45),
                       child: Row(
                         children: [
                           Container(
                             width: 44,
                             height: 44,
                             decoration: BoxDecoration(
-                              color: primaryColor.withValues(alpha: 0.14),
+                              color: c.primaryContainer,
                               shape: BoxShape.circle,
                             ),
                             child: Icon(
-                              Icons.volume_up_rounded,
-                              color: primaryColor,
+                              Icons.pause_rounded,
+                              color: c.primary,
                               size: 24,
                             ),
                           ),
@@ -161,20 +152,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'يعمل الآن: ${settings.voicePersonaLabelAr}',
+                                  l10n.nowPlayingSample(
+                                    settings.voicePersonaLabel(
+                                      isArabic: l10n.isArabic,
+                                    ),
+                                  ),
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800,
-                                    color: primaryColor,
+                                    color: c.primary,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
                                 Text(
-                                  _sampleQuoteFor(settings.voicePersona),
+                                  _sampleQuoteFor(
+                                    settings.voicePersona,
+                                    firstName,
+                                    l10n.isArabic,
+                                  ),
                                   style: TextStyle(
-                                    fontSize: 16,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.w700,
-                                    color: textPrimary,
+                                    color: c.textPrimary,
                                   ),
                                 ),
                               ],
@@ -184,43 +182,30 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ),
                     ),
                   const SizedBox(height: 18),
-
-                  // Primary CTA (`تابع بالأسلوب الدافئ واللطيف` `#2:93`)
-                  SizedBox(
-                    height: 60,
-                    child: ElevatedButton(
-                      onPressed: () {
+                  RafiqGradientButton(
+                    label: _ctaTextFor(settings.voicePersona, l10n),
+                    icon: Icons.check_circle_outline_rounded,
+                    onPressed: () {
+                      _throttle.run(() {
+                        VibrationService.of(context).confirm();
+                        context.read<AuthCubit>().selectRole(UserRole.elder);
                         Navigator.of(context).pushAndRemoveUntil(
                           MaterialPageRoute(
-                            builder: (_) => const HomeShellScreen(),
+                            builder: (_) => const ElderShellScreen(),
                           ),
                           (route) => false,
                         );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: primaryColor,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                      ),
-                      child: Text(
-                        _ctaTextFor(settings.voicePersona),
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
+                      });
+                    },
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'يمكنك تغيير أسلوب الصوت وسرعته في أي وقت من الإعدادات.',
+                    l10n.canChangeToneLater,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w600,
-                      color: textSecondary,
+                      color: c.textSecondary,
                     ),
                   ),
                 ],
@@ -239,7 +224,6 @@ class _VoicePersonaCard extends StatelessWidget {
     required this.description,
     required this.icon,
     required this.isSelected,
-    required this.isDark,
     required this.onSelect,
     required this.onPlaySample,
     this.badgeText,
@@ -250,168 +234,114 @@ class _VoicePersonaCard extends StatelessWidget {
   final String description;
   final IconData icon;
   final bool isSelected;
-  final bool isDark;
   final VoidCallback onSelect;
   final VoidCallback onPlaySample;
 
   @override
   Widget build(BuildContext context) {
-    final primaryColor = isDark
-        ? AppColorsDark.primary
-        : AppColors.rafiqPrimary;
-    final surfaceColor = isSelected
-        ? (isDark
-            ? AppColorsDark.primaryContainer
-            : AppColors.rafiqPrimaryTint)
-        : (isDark ? AppColorsDark.surface : AppColors.surface);
-    final borderColor = isSelected
-        ? (isDark ? AppColorsDark.rafiqAccentBlue : AppColors.rafiqPrimary)
-        : (isDark ? AppColorsDark.cardBorder : AppColors.cardBorder);
-    final textPrimary = isDark
-        ? AppColorsDark.textPrimary
-        : AppColors.textPrimary;
-    final textSecondary = isDark
-        ? AppColorsDark.textSecondary
-        : AppColors.textSecondary;
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
 
     return Semantics(
       button: true,
       selected: isSelected,
       label: '$title - $description',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(22),
-          onTap: onSelect,
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: surfaceColor,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: borderColor,
-                width: isSelected ? 2.2 : 1.4,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? primaryColor
-                            : primaryColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(
-                        icon,
-                        color: isSelected ? Colors.white : primaryColor,
-                        size: 24,
-                      ),
+      child: SafeTap(
+        onTap: onSelect,
+        borderRadius: BorderRadius.circular(22),
+        child: RafiqFrostedCard(
+          padding: const EdgeInsets.all(16),
+          borderRadius: 22,
+          borderColor: isSelected ? c.primary : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: c.primaryContainer,
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  title,
-                                  style: TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w800,
-                                    color: textPrimary,
-                                  ),
-                                ),
-                              ),
-                              if (badgeText != null) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: primaryColor,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    badgeText!,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
+                    child: Icon(icon, color: c.primary, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            description,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: textSecondary,
-                            ),
+                        ),
+                        Text(
+                          description,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: c.textSecondary,
                           ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isSelected ? primaryColor : Colors.transparent,
-                        border: Border.all(
-                          color: isSelected ? primaryColor : borderColor,
-                          width: 2,
                         ),
-                      ),
-                      child: isSelected
-                          ? const Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: Colors.white,
-                            )
-                          : null,
-                    ),
-                  ],
-                ),
-                if (isSelected) ...[
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      onPressed: onPlaySample,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: primaryColor,
-                        side: BorderSide(color: primaryColor, width: 1.4),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                      label: const Text(
-                        'استمع لعيّنة',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
+                      ],
                     ),
                   ),
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isSelected ? c.primary : Colors.transparent,
+                      border: Border.all(
+                        color: isSelected ? c.primary : c.cardBorder,
+                        width: 2,
+                      ),
+                    ),
+                    child: isSelected
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          )
+                        : null,
+                  ),
                 ],
-              ],
-            ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: onPlaySample,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(132, 48),
+                      foregroundColor: c.primary,
+                      side: BorderSide(color: c.cardBorder),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                    label: Text(
+                      l10n.playSample,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ),
+                  if (badgeText != null)
+                    Text(
+                      badgeText!,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: c.primary,
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

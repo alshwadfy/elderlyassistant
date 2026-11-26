@@ -1,13 +1,24 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/widgets/rafiq_sky_header.dart';
-import '../../providers/auth_provider.dart';
-import 'auth_extra_screens.dart';
+import 'dart:async';
 
-/// Email Verification Screen (`تأكيد البريد الإلكتروني` `#93:4650`).
-/// Uses a single unified 6-digit code input field (`رمز التحقق · ٦ أرقام`)
-/// as highlighted in the Competitive Analysis & Figma design.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../../core/l10n/app_localizations.dart';
+import '../../../../core/services/vibration_service.dart';
+import '../../../../core/theme/rafiq_colors.dart';
+import '../../../../core/utils/arabic_digits.dart';
+import '../../../../core/utils/validators.dart';
+import '../../../../core/widgets/rafiq_frosted_widgets.dart';
+import '../../../../core/widgets/rafiq_sky_header.dart';
+import '../cubit/auth_cubit.dart';
+import 'permissions_privacy_screen.dart';
+
+/// Figma v4 (`223:238`) 6-Digit SMS Phone Verification Screen (`تأكيد رقم الهاتف`).
+///
+/// Renders the 6 frosted LTR digit boxes from Figma while driving input through
+/// a single accessible `TextField` so paste, screen readers, and widget tests
+/// work reliably without focus-jumping race conditions.
 class VerifyCodeScreen extends StatefulWidget {
   const VerifyCodeScreen({super.key});
 
@@ -16,205 +27,276 @@ class VerifyCodeScreen extends StatefulWidget {
 }
 
 class _VerifyCodeScreenState extends State<VerifyCodeScreen> {
-  final TextEditingController _codeController = TextEditingController(
-    text: '123456',
-  );
+  final TextEditingController _codeController = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  Timer? _resendTimer;
+  int _secondsLeft = 42;
+
+  @override
+  void initState() {
+    super.initState();
+    _startResendCountdown();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthCubit>().clearError();
+    });
+  }
+
+  void _startResendCountdown() {
+    _resendTimer?.cancel();
+    setState(() => _secondsLeft = 42);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_secondsLeft > 0) {
+        setState(() => _secondsLeft--);
+      } else {
+        timer.cancel();
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _codeController.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
   Future<void> _verify() async {
-    final ok = await context.read<AuthCubit>()
-        .verifyCode(_codeController.text);
+    final l10n = context.l10n;
+    final ok = await context.read<AuthCubit>().verifyCode(
+      _codeController.text,
+      isArabic: l10n.isArabic,
+    );
     if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const PermissionsPrivacyScreen()),
-      );
+    if (!ok) {
+      try {
+        unawaited(context.read<VibrationService>().warning());
+      } catch (_) {}
+      return;
     }
+    try {
+      unawaited(context.read<VibrationService>().confirm());
+    } catch (_) {}
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const PermissionsPrivacyScreen()),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
     final auth = context.watch<AuthCubit>().state;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final rawPhone = auth.pendingPhone.isNotEmpty
+        ? auth.pendingPhone
+        : auth.userPhone;
+    final maskedTarget = Validators.maskPhoneForDisplay(rawPhone);
+    final mmSs = '00:${_secondsLeft.toString().padLeft(2, '0')}';
 
-    final bgColor = isDark ? AppColorsDark.background : AppColors.background;
-    final surfaceColor = isDark ? AppColorsDark.surface : AppColors.surface;
-    final borderColor = isDark ? AppColorsDark.cardBorder : AppColors.cardBorder;
-    final textPrimary = isDark
-        ? AppColorsDark.textPrimary
-        : AppColors.textPrimary;
-    final textSecondary = isDark
-        ? AppColorsDark.textSecondary
-        : AppColors.textSecondary;
-    final primaryColor = isDark
-        ? AppColorsDark.primary
-        : AppColors.rafiqPrimary;
-
-    return Scaffold(
-      backgroundColor: bgColor,
+    return RafiqMeshScaffold(
       body: Column(
         children: [
           RafiqSkyHeader(
-            title: 'تأكيد البريد الإلكتروني',
-            subtitle:
-                'أرسلنا رمز تحقق مكوّنًا من ٦ أرقام إلى ${auth.userEmail ?? "بريدك الإلكتروني"}',
+            title: l10n.verifyPhoneTitle,
+            showSosPill: false,
+            height: 150,
             onBack: () => Navigator.of(context).maybePop(),
-            backLabel: 'رجوع',
+            backLabel: l10n.back,
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: surfaceColor,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: borderColor, width: 1.5),
+                  Center(
+                    child: Container(
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        color: c.isDark
+                            ? c.primaryContainer
+                            : const Color(0xFFE0F2FE),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.phone_android_rounded,
+                        size: 34,
+                        color: c.primary,
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'رمز التحقق · ٦ أرقام',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: textPrimary,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    l10n.verifyCodeSentSub(l10n.digits(maskedTarget)),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 6 Frosted OTP Boxes + Accessible Backing TextField
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _codeController,
+                    builder: (context, value, _) {
+                      final ascii = ArabicDigits.toWesternDigits(
+                        value.text.trim(),
+                      );
+                      return Column(
+                        children: [
+                          GestureDetector(
+                            onTap: _focusNode.requestFocus,
+                            child: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: List.generate(6, (idx) {
+                                  final char = idx < ascii.length
+                                      ? ascii[idx]
+                                      : '';
+                                  final isActive =
+                                      idx == ascii.length ||
+                                      (ascii.length == 6 && idx == 5);
+                                  return Container(
+                                    width: 46,
+                                    height: 58,
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: isActive
+                                          ? c.primaryContainer
+                                          : (c.isDark
+                                                ? c.surface
+                                                : Colors.white.withValues(
+                                                    alpha: 0.72,
+                                                  )),
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: isActive
+                                            ? c.primary
+                                            : c.cardBorder,
+                                        width: isActive ? 2.0 : 1.4,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      char.isEmpty ? '' : l10n.digits(char),
+                                      style: TextStyle(
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w800,
+                                        color: c.primary,
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'أدخل الرمز في مربع واحد واضح دون الحاجة للتنقل بين مربعات صغيرة.',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _codeController,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          maxLength: 6,
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 8,
-                            color: textPrimary,
-                          ),
-                          decoration: const InputDecoration(
-                            hintText: 'أدخل الرمز هنا',
-                            counterText: '',
-                          ),
-                        ),
-                        if (auth.error != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            auth.error!,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.emergencyRed,
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: 220,
+                            child: TextField(
+                              key: const Key('otp_code_field'),
+                              controller: _codeController,
+                              focusNode: _focusNode,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'[0-9٠-٩]'),
+                                ),
+                              ],
+                              textAlign: TextAlign.center,
+                              maxLength: 6,
+                              onSubmitted: (_) => _verify(),
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: c.textPrimary,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: l10n.verifyCodeHint,
+                                counterText: '',
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                              ),
                             ),
                           ),
                         ],
-                        const SizedBox(height: 16),
+                      );
+                    },
+                  ),
 
-                        // Primary Confirm Button (`تأكيد البريد`)
-                        SizedBox(
-                          width: double.infinity,
-                          height: 58,
-                          child: ElevatedButton(
-                            onPressed: auth.isLoading ? null : _verify,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: primaryColor,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                            ),
-                            child: Text(
-                              auth.isLoading
-                                  ? 'جارٍ التأكيد…'
-                                  : 'تأكيد البريد',
-                              style: const TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
+                  if (auth.error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      auth.error!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.emergency,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
 
-                        // Resend Code (`إعادة إرسال الرمز`)
-                        SizedBox(
-                          width: double.infinity,
-                          height: 54,
-                          child: OutlinedButton(
-                            onPressed: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'تمت إعادة إرسال رمز التحقق (١٢٣٤٥٦)',
-                                  ),
-                                ),
-                              );
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: textPrimary,
-                              side: BorderSide(color: borderColor, width: 1.5),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                            ),
-                            child: const Text(
-                              'إعادة إرسال الرمز',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
+                  if (_secondsLeft > 0)
+                    Text(
+                      l10n.resendInSeconds(l10n.digits(mmSs)),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: c.textSecondary,
+                      ),
+                    )
+                  else
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: () {
+                          _startResendCountdown();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(l10n.codeResentSnack)),
+                          );
+                        },
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(l10n.resendCode),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
 
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            TextButton(
-                              onPressed: () => Navigator.of(context).maybePop(),
-                              child: Text(
-                                'تغيير البريد',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: primaryColor,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => Navigator.of(context).maybePop(),
-                              child: Text(
-                                'العودة لتسجيل الدخول',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
+                  RafiqGradientButton(
+                    label: auth.isLoading ? l10n.verifying : l10n.verifySubmit,
+                    icon: Icons.check_rounded,
+                    isLoading: auth.isLoading,
+                    haptic: HapticPattern.tap,
+                    onAsyncPressed: _verify,
+                  ),
+                  const SizedBox(height: 10),
+
+                  SizedBox(
+                    height: 52,
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      child: Text(
+                        l10n.changePhoneNumber,
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: c.textSecondary,
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ],
