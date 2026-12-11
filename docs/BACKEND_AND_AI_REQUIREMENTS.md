@@ -285,30 +285,51 @@ Already wired in `RafiqApiClient.refillReminderStockRemote()` (triggered by `ت�
 
 ---
 
-### 3.4 Nearby Hospitals & Family Visit Plans (`HealthcareProvider` & `VisitPlan` Tables)
+### 3.4 Caregiver-Saved Private Hospitals, Treating Doctors & Visit Plans (`SavedHospital`, `HospitalSpecialty`, `TreatingDoctor` & `VisitPlan`)
 
-#### `GET /api/hospitals/nearby?lat=30.0886&lng=31.3219&specialty=القلب&q=`
-Already wired in `RafiqApiClient.fetchNearbyHospitals()`. Must include `latitude` and `longitude` so `HospitalsScreen` (`223:436`) plots Google Maps pins!
+> **Strict Privacy & Role Rule:** Both **Saved Hospitals** (`saved_hospital`) and **Treating Doctors** (`treating_doctor`) are **strictly private per elder (`user_id`)** and can be created, edited, or deleted **exclusively by an approved Family Caregiver from the Family Mobile App (`created_by_caregiver_id`)**. They are never published as a public community directory, write actions are disabled on the Read-Only Family Web Portal, and System Administrators (6-tab Admin Dashboard) have **zero access** to hospitals or medical records.
+
+#### `GET /api/hospitals/saved?user_id=elder_hassan&lat=30.0886&lng=31.3219&specialty=القلب&q=`
+Returns only the private hospitals recorded by approved caregivers for `user_id`, ranked by foreground road distance when coordinates are supplied:
 ```json
 {
-  "providers": [
+  "saved_hospitals": [
     {
-      "provider_id": "hosp_amal",
+      "hospital_id": "hosp_amal",
+      "user_id": "elder_hassan",
+      "created_by_caregiver_id": "caregiver_fatima",
       "name": "مستشفى الأمل",
       "type": "العيادات الخارجية • عام والقلب",
-      "address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
+      "address": "45 شارع الثورة، مصر الجديدة، القاهرة",
       "latitude": 30.0912,
       "longitude": 31.3245,
       "distance_km": 1.2,
       "estimated_minutes": 5,
       "distance_label_ar": "1.2 كم · 5 دقائق بالسيارة",
-      "distance_label_en": "1.2 km · 5 min drive",
       "specialties": ["عيادة العيون", "عيادة القلب", "عيادة العظام", "عام"],
-      "phone": "+20 2 2415 1001"
+      "phone": "+20 2 2415 0001"
     }
   ]
 }
 ```
+
+#### `POST /api/hospitals` · `PUT /api/hospitals/:hospitalId` · `DELETE /api/hospitals/:hospitalId`
+- **Authorization:** Caregiver Mobile JWT only (`ElderCaregiverLink.consent_status = 'approved'`). Rejects Web Portal write tokens and System Admin tokens (`403 Forbidden`).
+- **Request (`POST` / `PUT`):**
+```json
+{
+  "user_id": "elder_hassan",
+  "name": "مستشفى الأمل",
+  "address": "45 شارع الثورة، مصر الجديدة، القاهرة",
+  "phone": "+20 2 2415 0001",
+  "latitude": 30.0912,
+  "longitude": 31.3245,
+  "is_24h_emergency": true,
+  "specialties": ["عيادة القلب", "عام"],
+  "notes": "المستشفى المعتمد لمتابعة القلب مع د. كريم منصور"
+}
+```
+- **Backend Side Effect:** Emits `saved_hospitals_synced` over Socket.io so the Elder's read-only `HospitalsScreen` updates live.
 
 #### `GET /api/appointments?elder_id=elder_hassan`
 Returns `upcoming` and `past` `VisitPlanEntity` items.
@@ -394,25 +415,21 @@ Powers priority reordering on `FamilyPortalCircleScreen` (`223:3924`).
 
 ---
 
-### 3.6 Safe Zone Geofence & Way Home Directions (`LocationLog`)
+### 3.6 Saved Home Address & Foreground-Only Way Home Directions (`ElderUser` & `LocationLog`)
 
-#### `GET /api/elders/:elderId/safe-zone` & `PUT /api/elders/:elderId/safe-zone`
-Powers `SafeLocationScreen` (`117:4763` / `223:4450`).
+#### `GET /api/elders/:elderId/home-address` & `PUT /api/elders/:elderId/home-address`
+Powers `SafeLocationScreen` (Caregiver Mobile R/W saved home coordinates — **zero background geofencing**):
 ```json
 {
   "elder_id": "elder_hassan",
   "home_address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
-  "center_lat": 30.0886,
-  "center_lng": 31.3219,
-  "radius_meters": 150,
-  "is_inside_safe_zone": true,
-  "last_seen_ar": "في المنزل · منذ 10 دقائق",
-  "last_seen_en": "At home · 10 min ago"
+  "home_latitude": 30.0886,
+  "home_longitude": 31.3219
 }
 ```
 
 #### `POST /api/locations/log`
-- **Privacy Constraint:** Only logged when Elder opens `WayHomeScreen`, triggers `EmergencyScreen`, or opts into safe-zone check. Never require continuous background tracking when consent is disabled.
+- **Privacy Constraint:** Strictly foreground-only (`context`: `"hospital_search"` | `"way_home"` | `"sos"`). Continuous background GPS tracking and safe-zone geofencing are out of scope.
 - **Request:** `{ "user_id": "elder_hassan", "lat": 30.0842, "lng": 31.3185, "context": "way_home" }`
 
 #### `GET /api/way-home/route?origin_lat=30.0842&origin_lng=31.3185&dest_lat=30.0886&dest_lng=31.3219&mode=walking`
@@ -567,17 +584,23 @@ The AI service **never** needs direct access to the phone's OS or UI. Instead, F
 3. **Checking Upcoming Appointments (`CHECK_APPOINTMENTS`):**
    - Elder says: *«متى زيارتي القادمة؟»* or *«امتى ميعاد الدكتور؟»*.
    - AI returns: `"intent": "CHECK_APPOINTMENTS"`, `"entities": { "scope": "upcoming" }`.
-   - Backend/AI can inject the elder's upcoming `VisitPlan` into `response_text`, **and** Mobile `VoiceAssistantBloc` reads `HealthcareRepository.currentVisits` (`status == upcoming`) to render an interactive `ChatBubbleKind.appointmentInfo` card (`مستشفى الأمل · د. كريم نبيل · المرافق: فاطمة أحمد`) that opens `NextVisitScreen` on tap.
+   - Backend/AI can inject the elder's upcoming `VisitPlan` into `response_text`, **and** Mobile `VoiceAssistantBloc` reads `HealthcareRepository.currentVisits` (`status == upcoming`) to render an interactive `ChatBubbleKind.appointmentInfo` card (`مستشفى الأمل · د. كريم نبيل · المرافق: فاطمة حسن`) that opens `NextVisitScreen` on tap.
+4. **Non-Pharmacological Symptom Guidance (`SYMPTOM_GUIDANCE` — Voice Chat Only):**
+   - Elder says: *«عندي صداع ودوخة خفيفة»* or *«معدتي تعبانة وعندي حموضة»*.
+   - FastAPI runs the **Red-Flag Gate (`< 800 ms`)** first: if a critical symptom (`chest_pain`, `breathlessness`, `weakness_of_one_body_side`) is present, it immediately returns `intent: "EMERGENCY"` (`OPEN_EMERGENCY`).
+   - Otherwise, FastAPI queries the Kaggle [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) precaution engine (`POST /ai/recommend-precautions`) and returns `"intent": "SYMPTOM_GUIDANCE"` with `"client_action": { "type": "SHOW_SYMPTOM_GUIDANCE", "severity_level": "moderate", "precautions_ar": [...], "precautions_en": [...], "disclaimer_ar": "...", "show_call_family_cta": true, "show_nearby_hospital_cta": true }`.
+   - Mobile `VoiceAssistantScreen` renders a high-contrast **Non-Pharmacological Precaution Card** directly inside the chat (never diagnosing or recommending drugs) with 1-tap **«اتصل بعائلتي»** and **«المستشفيات القريبة»** buttons.
 
-### 5.3 All 9 Intents & Entity Contracts Required by Mobile (`VoiceAssistantBloc`)
+### 5.3 All 10 Intents & Entity Contracts Required by Mobile (`VoiceAssistantBloc`)
 
 | `intent` Enum (Exact String) | Example Egyptian Arabic / MSA Utterances | Required `entities` Keys | Mobile Action Triggered |
 | :--- | :--- | :--- | :--- |
-| `EMERGENCY` | «إلحقوني»، «مش قادر أتنفس»، «وقعت»، «أحتاج إسعاف طوارئ»، «تعبان جداً» | `{ "urgency": "high" }` | Immediately opens `EmergencyScreen` (`VoiceNavigationEffect.openEmergency`) & starts SOS |
+| `EMERGENCY` | «إلحقوني»، «مش قادر أتنفس»، «وقعت»، «أحتاج إسعاف طوارئ»، «صدري بيوجعني» | `{ "urgency": "high" }` | Immediately opens `EmergencyScreen` (`VoiceNavigationEffect.openEmergency`) & starts SOS |
 | `LOG_DOSE` | «أخذت حبة السكر»، «شربت دواء الضغط»، «تناولت ميتفورمين المساء»، «نعم أخذته» | `{ "medication": "<matched_title_or_null>" }` | Logs exact matched medication in `MedicationRepository` (refuses to guess if an unknown drug name is spoken!) |
 | `CREATE_REMINDER` | «ذكّرني بفيتامين د الساعة 5 مساءً»، «نبهني أشرب المية» | `{ "medication": "فيتامين د", "time_label": "5:00 م" }` | Inserts new `ReminderEntity` into Elder's schedule & syncs to Family |
 | `CHECK_REMINDERS` | «ما هي أدويتي القادمة؟»، «فاضل إيه من أدوية النهاردة؟»، «موعد دوائي امتى؟» | `{}` | Lists pending medication reminders **without** marking any dose taken |
 | `CHECK_APPOINTMENTS` | «متى زيارتي القادمة؟»، «امتى موعد الطبيب؟»، «عندي حجز دكتور امتى؟» | `{ "scope": "upcoming" }` | Reads upcoming `VisitPlanEntity` (`HealthcareRepository`) & renders tappable appointment card -> `NextVisitScreen` |
+| `SYMPTOM_GUIDANCE` | «عندي صداع ودوخة خفيفة»، «معدتي تعبانة وعندي حموضة»، «عندي كحة خفيفة» | `{ "symptoms": ["headache", "dizziness"], "severity_level": "mild" \| "moderate", "red_flag_detected": false }` | Renders a **Non-Pharmacological Precaution Card** in Voice Assistant chat (`precautions_ar`, mandatory disclaimer, Call Family & Nearby Hospitals CTAs) — **zero drug prescriptions** |
 | `FIND_HOSPITAL` | «أين أقرب مستشفى للقلب؟»، «عايز دكتور عيون قريب» | `{ "specialty": "القلب" \| "العيون" \| "العظام" \| "الأسنان" \| "الجلدية" \| "عام" \| "الكل" }` | Renders interactive hospital cards filtered by `specialty` |
 | `WAY_HOME` | «ساعدني أرجع للبيت»، «أنا تائه»، «فين طريق المنزل؟» | `{ "destination": "home" }` | Opens `WayHomeScreen` (`VoiceNavigationEffect.openWayHome`) with Google Maps walking route |
 | `CALL_FAMILY` | «اتصل بابنتي»، «كلم طارق»، «اتصل بعائلتي» | `{ "contact_name": "طارق", "relation": "الابن" }` | Matches requested family contact & launches OS phone dialer (`ExternalLauncherService.dialPhone`) |
@@ -594,6 +617,60 @@ The AI service **never** needs direct access to the phone's OS or UI. Instead, F
    - `clear` (`واضح ومباشر`): Crisp articulation, slightly slower phrasing, ideal for hearing impairment.
    - `family` (`أسلوب فرد من العائلة`): Warm Egyptian colloquial encouragement (`«صباح النور يا عم حسن! طمئنّي عليك اليوم»`).
    - Honor `speech_rate`: `0.85` (Slow), `1.0` (Normal), `1.15` (Fast).
+
+### 5.5 Endpoint 2: Printed Medicine Box Scanner (`POST /api/reminders/scan-box` -> `POST /ai/scan-medication`)
+*(Full step-by-step developer guide: `MEDICINE_BOX_SCANNER_GUIDE.md`)*
+
+- **Scope & Safety (`OS-1` & `NFR-7`):** Strictly extracts **printed text** from Egyptian Arabic/English medicine packaging (`gemini-2.5-flash`, `temperature = 0.0`). **Never** guesses dosing frequency, meal timing, or handwritten prescriptions. Mandatory human-in-the-loop review banner before caregiver taps Save.
+- **Privacy (Egypt PDPL Law No. 151 of 2020):** Node.js uses `multer.memoryStorage()` (RAM only, max `4 MB`), forwards image bytes to FastAPI, and discards them immediately — **zero** disk/database image persistence and **zero** DB schema changes.
+- **Request (`multipart/form-data`):** Field `image` (compressed JPEG/PNG/WEBP `<= 1024px`, `<= 4 MB`), protected by Caregiver JWT on Node.js (`POST /api/reminders/scan-box`).
+- **Response (`200 OK`):**
+```json
+{
+  "detected": true,
+  "name_ar": "جلوكوفاج",
+  "name_en": "Glucophage",
+  "strength": "500 mg",
+  "form": "tablet",
+  "pills_per_box": 30,
+  "confidence": "high"
+}
+```
+  *(`form` enum: `"tablet" | "capsule" | "syrup" | "drops" | "injection" | "other"`. Return `"detected": false` for blurry or non-medication photos.)*
+
+### 5.6 Endpoint 3: Non-Pharmacological Recommendation Engine (`POST /ai/recommend-precautions`)
+*(Full step-by-step developer guide: `NON_PHARMACOLOGICAL_RECOMMENDATION_GUIDE.md`)*
+
+- **UI Surface:** Triggered **exclusively through Voice Assistant (`اسأل مساعدك`) chat** (`POST /api/voice/interact` -> `POST /ai/process-voice` -> `intent: "SYMPTOM_GUIDANCE"`).
+- **Dataset:** Kaggle [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) (`dataset.csv`, `Symptom-severity.csv`, `symptom_precaution.csv`, `symptom_Description.csv`).
+- **3-Stage Safety Pipeline:**
+  1. **Red-Flag Gate (`< 800 ms`):** High-risk symptoms (`chest_pain`, `breathlessness`, `coma`, `weakness_of_one_body_side`, `altered_sensorium`, `slurred_speech`, or severity score `>= 14`) bypass self-care tips and return `red_flag_detected: true`, `recommended_action: "OPEN_EMERGENCY"`, and `intent: "EMERGENCY"`.
+  2. **Dataset Retrieval:** Maps spoken Arabic symptoms to canonical Kaggle tokens, routes to the matching condition cluster internally (never displayed as a diagnosis!), and pulls `Precaution_1..4`.
+  3. **Non-Pharmacological Filter:** Strips any drug/medication phrases so **zero** drug names or dosages are ever suggested, returning 3–4 warm Arabic/English comfort steps + mandatory disclaimer.
+- **Response (`200 OK`):**
+```json
+{
+  "red_flag_detected": false,
+  "severity_level": "moderate",
+  "severity_score": 7,
+  "matched_symptoms": ["headache", "dizziness"],
+  "precautions_ar": [
+    "استرح في مكان هادئ ومُعتدل الإضاءة وتجنّب الوقوف المفاجئ",
+    "اشرب كوباً من الماء ببطء لتجنّب الجفاف",
+    "قِس ضغط الدم أو السكر إذا كان الجهاز متاحاً لديك",
+    "تواصل مع عائلتك أو طبيبك (د. كريم منصور) إذا استمر الصداع أو زادت الدوخة"
+  ],
+  "precautions_en": [
+    "Rest in a quiet, softly lit room and avoid standing up suddenly",
+    "Sip a glass of water slowly to stay hydrated",
+    "Check your blood pressure or blood sugar if a home monitor is available",
+    "Contact your family or doctor (Dr. Karim Mansour) if symptoms persist"
+  ],
+  "disclaimer_ar": "هذه إرشادات غير دوائية للراحة فقط ولا تُغني عن استشارة الطبيب.",
+  "disclaimer_en": "These are non-pharmacological comfort precautions only and do not replace medical advice.",
+  "recommended_action": "SHOW_SYMPTOM_GUIDANCE"
+}
+```
 
 ---
 
@@ -618,3 +695,5 @@ All mobile models map 1-to-1 to `03_Database_Diagrams/02_Relational_Database_Sch
 - [ ] **Visit Plan Sync:** Caregiver adds/edits visit in `إضافة زيارة طبية` -> Elder's `زيارتي القادمة` updates live with hospital Google Map pin.
 - [ ] **SOS Escalation Loop:** Elder triggers SOS -> Caregiver receives `alert_triggered` -> Taps `استجبت — أنا في الطريق` -> Elder screen turns green (`فاطمة في الطريق إليك`) and displays responder route.
 - [ ] **AI Voice Loop:** Elder speaks Arabic medication / hospital / way-home query -> FastAPI returns `AiVoiceApiResponse` in `< 2.0s` (`< 800ms` for `EMERGENCY`).
+- [ ] **Medicine Box Scanner:** Caregiver uploads printed Arabic/English medicine box photo to `POST /api/reminders/scan-box` -> returns `detected: true` with 4 fields only (and `detected: false` for non-medicine photos) with zero disk/DB image storage.
+- [ ] **Non-Pharmacological Symptom Guidance (Voice Chat):** Elder says *«عندي صداع ودوخة خفيفة»* -> returns `SYMPTOM_GUIDANCE` with 3–4 non-drug precautions + disclaimer; saying *«صدري بيوجعني ومش قادر أتنفس»* triggers `EMERGENCY` (`OPEN_EMERGENCY`) in `< 800ms`.
