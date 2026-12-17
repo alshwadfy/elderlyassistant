@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/maps/rafiq_map_view.dart';
 import '../../../../core/services/external_launcher_service.dart';
@@ -10,9 +11,14 @@ import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/domain/entities/auth_session.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../family/domain/entities/emergency_contact_entity.dart';
+import '../../../settings/presentation/cubit/app_settings_cubit.dart';
+import '../../../settings/presentation/screens/elder_medical_card_screen.dart';
 import '../bloc/emergency_bloc.dart';
+import 'sos_cancelled_screen.dart';
+import 'sos_exhausted_view.dart';
 
 /// Emergency Help & Help Is Coming (`مساعدة الطوارئ` & `المساعدة في الطريق إليك`)
 /// matching Figma v4 `223:832` & `223:774`:
@@ -21,7 +27,14 @@ import '../bloc/emergency_bloc.dart';
 /// - Live Google Maps (`RafiqMapView`) GPS location-sharing preview.
 /// - Priority numbered escalation `1 -> 2 -> 3` (`فاطمة`, `طارق`, `منى`).
 class EmergencyScreen extends StatefulWidget {
-  const EmergencyScreen({super.key});
+  const EmergencyScreen({
+    super.key,
+    this.source = 'button',
+    this.aiEvent,
+  });
+
+  final String source;
+  final Map<String, dynamic>? aiEvent;
 
   @override
   State<EmergencyScreen> createState() => _EmergencyScreenState();
@@ -37,17 +50,21 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
       if (!mounted) return;
       VibrationService.of(context).sosTick();
       final auth = context.read<AuthCubit>().state;
-      final elderId = auth.userId.startsWith('elder_')
+      final settings = context.read<AppSettingsCubit>().state;
+      final elderId = (auth.role == UserRole.elder && auth.userId.isNotEmpty)
           ? auth.userId
-          : 'elder_hassan';
-      final elderName = auth.userId.startsWith('elder_')
+          : 'elder_nadia';
+      final elderName = (auth.role == UserRole.elder && auth.userName.isNotEmpty)
           ? auth.userName
-          : 'حسن إبراهيم';
+          : 'الحجة نادية سعيد';
       context.read<EmergencyBloc>().add(
         EmergencySessionStarted(
           elderId: elderId,
           elderName: elderName,
           address: auth.homeAddress,
+          source: widget.source,
+          aiEvent: widget.aiEvent,
+          locationConsentEnabled: settings.locationWhileUsingEnabled,
         ),
       );
     });
@@ -56,12 +73,22 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   void _cancelAndExit(BuildContext context, EmergencyBloc bloc) {
     _throttle.run(() {
       final l10n = context.l10n;
+      final primary = bloc.state.primaryContact;
+      final wasAlreadyDispatched = bloc.state.isDispatched;
       VibrationService.of(context).cancel();
       bloc.add(const EmergencyCancelled());
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(l10n.alertCancelledSnack)));
-      Navigator.of(context).maybePop();
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => SosCancelledScreen(
+            primaryFamilyName: primary?.name,
+            primaryFamilyPhone: primary?.phone,
+            wasAlreadyDispatched: wasAlreadyDispatched,
+          ),
+        ),
+      );
     });
   }
 
@@ -79,6 +106,11 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
     } else if (emg.hasResponder) {
       headerTitle = l10n.helpComingTitle;
       headerSubtitle = l10n.helpComingAckSub(emg.connectedContactName!);
+    } else if (emg.allContactsExhausted) {
+      headerTitle = l10n.isArabic
+          ? 'لم يُجب أحد من العائلة'
+          : 'No Family Answer';
+      headerSubtitle = l10n.emsFallbackWarning;
     } else {
       headerTitle = l10n.helpComingTitle;
       headerSubtitle = l10n.helpComingCallingSub;
@@ -97,14 +129,16 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
           vib.confirm();
         } else if (state.isDispatched && state.countdownSeconds == 0) {
           vib.sosCriticalAlert();
-        } else if (!state.isDispatched && state.countdownSeconds < 15) {
+        } else if (!state.isDispatched &&
+            state.countdownSeconds <
+                EmergencyState.defaultCancelCountdownSeconds) {
           vib.sosTick();
         }
       },
       child: PopScope(
         canPop: true,
         onPopInvokedWithResult: (didPop, _) {
-          if (didPop) {
+          if (didPop && !bloc.state.isCancelled) {
             VibrationService.of(context).cancel();
             bloc.add(const EmergencyCancelled());
           }
@@ -129,6 +163,14 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                             () => bloc.add(
                               const EmergencyDispatchedImmediately(),
                             ),
+                          ),
+                          onCancel: () => _cancelAndExit(context, bloc),
+                        )
+                      : (emg.allContactsExhausted && !emg.hasResponder)
+                      ? SosExhaustedView(
+                          emg: emg,
+                          onRetryFamily: () => _throttle.run(
+                            () => bloc.add(const EmergencyEscalationRestarted()),
                           ),
                           onCancel: () => _cancelAndExit(context, bloc),
                         )
@@ -278,13 +320,13 @@ class _CountdownView extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               RafiqMapView(
-                center: GeoPoint.heliopolisHome,
+                center: GeoPoint.agamiHome,
                 zoom: 16.2,
                 height: 148,
                 markers: [
                   RafiqMapMarker(
                     id: 'sos_gps',
-                    point: GeoPoint.heliopolisHome,
+                    point: GeoPoint.agamiHome,
                     title: emg.elderName,
                     subtitle: emg.sharedAddress,
                     color: c.emergency,
@@ -325,6 +367,22 @@ class _CountdownView extends StatelessWidget {
               : l10n.callPrimaryFamilyBtn('فاطمة', 'الابنة'),
           icon: Icons.phone_in_talk_rounded,
           onPressed: onDispatch,
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 50,
+          child: OutlinedButton.icon(
+            onPressed: () =>
+                SafeNavigator.push(context, const ElderMedicalCardScreen()),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: c.surface,
+              shape: const StadiumBorder(),
+            ),
+            icon: Icon(Icons.medical_information_outlined, color: c.primary),
+            label: Text(
+              l10n.isArabic ? 'ملفي الطبي للطوارئ' : 'Emergency Medical Card',
+            ),
+          ),
         ),
         const SizedBox(height: 12),
         SizedBox(
@@ -386,13 +444,13 @@ class _HelpIsComingView extends StatelessWidget {
           ),
         ],
         RafiqMapView(
-          center: GeoPoint.heliopolisHome,
+          center: GeoPoint.agamiHome,
           zoom: 15.2,
           height: 158,
           markers: [
             RafiqMapMarker(
               id: 'sos_elder',
-              point: GeoPoint.heliopolisHome,
+              point: GeoPoint.agamiHome,
               title: emg.elderName,
               color: c.emergency,
               isElder: true,
@@ -411,7 +469,7 @@ class _HelpIsComingView extends StatelessWidget {
                 id: 'responder_eta',
                 points: const [
                   GeoPoint.caregiverApproachStart,
-                  GeoPoint.heliopolisHome,
+                  GeoPoint.agamiHome,
                 ],
                 color: c.success,
               ),
@@ -431,7 +489,9 @@ class _HelpIsComingView extends StatelessWidget {
                 ),
               ),
             ),
-            if (!emg.hasResponder && !emg.allContactsExhausted)
+            if (!AppConfig.isLiveBackendConfigured &&
+                !emg.hasResponder &&
+                !emg.allContactsExhausted)
               TextButton.icon(
                 onPressed: onNextContact,
                 icon: const Icon(Icons.skip_next_rounded, size: 18),
@@ -445,7 +505,13 @@ class _HelpIsComingView extends StatelessWidget {
             numberLabel: l10n.digits(i + 1),
             contact: contacts[i],
             status: emg.statusForIndex(i),
-            onTap: () => onSelectResponder(contacts[i], i),
+            onTap: () {
+              if (AppConfig.isLiveBackendConfigured) {
+                ExternalLauncherService.of(context).dialPhone(contacts[i].phone);
+              } else {
+                onSelectResponder(contacts[i], i);
+              }
+            },
           ),
           if (i < contacts.length - 1) const SizedBox(height: 10),
         ],
@@ -486,7 +552,23 @@ class _HelpIsComingView extends StatelessWidget {
               ),
             ),
           ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 50,
+          child: OutlinedButton.icon(
+            onPressed: () =>
+                SafeNavigator.push(context, const ElderMedicalCardScreen()),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: c.surface,
+              shape: const StadiumBorder(),
+            ),
+            icon: Icon(Icons.medical_information_outlined, color: c.primary),
+            label: Text(
+              l10n.isArabic ? 'ملفي الطبي للطوارئ' : 'Emergency Medical Card',
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         SizedBox(
           height: 58,
           child: OutlinedButton(

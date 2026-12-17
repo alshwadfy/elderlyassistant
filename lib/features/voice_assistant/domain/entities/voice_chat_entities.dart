@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import '../../../../core/network/rafiq_api_client.dart';
 import '../../../healthcare/domain/entities/hospital_entity.dart';
 import '../../../healthcare/domain/entities/visit_plan_entity.dart';
 
@@ -11,6 +12,8 @@ enum ChatBubbleKind {
   doctors,
   familyCall,
   appointmentInfo,
+  symptomGuidance,
+  clarification,
   error,
 }
 
@@ -19,6 +22,7 @@ enum VoiceNavigationEffect {
   openEmergency,
   openWayHome,
   openNextVisit,
+  openHospitals,
   dialPhone,
 }
 
@@ -31,6 +35,9 @@ class ChatBubble extends Equatable {
     this.doctors = const [],
     this.actionPhone,
     this.visitPlan,
+    this.symptomGuidance,
+    this.choices = const [],
+    this.isOfflineRecovery = false,
   });
 
   final ChatBubbleKind kind;
@@ -40,6 +47,9 @@ class ChatBubble extends Equatable {
   final List<HospitalEntity> doctors;
   final String? actionPhone;
   final VisitPlanEntity? visitPlan;
+  final SymptomGuidancePayload? symptomGuidance;
+  final List<VoiceChoice> choices;
+  final bool isOfflineRecovery;
 
   @override
   List<Object?> get props => [
@@ -50,6 +60,9 @@ class ChatBubble extends Equatable {
     doctors,
     actionPhone,
     visitPlan,
+    symptomGuidance,
+    choices,
+    isOfflineRecovery,
   ];
 }
 
@@ -60,6 +73,8 @@ class VoiceAssistantState extends Equatable {
     this.currentTranscript = '',
     this.navigationEffect = VoiceNavigationEffect.none,
     this.pendingDialPhone,
+    this.pendingAiEmergencyEvent,
+    this.lastReplyText,
   });
 
   final VoiceAssistantStatus status;
@@ -67,6 +82,8 @@ class VoiceAssistantState extends Equatable {
   final String currentTranscript;
   final VoiceNavigationEffect navigationEffect;
   final String? pendingDialPhone;
+  final Map<String, dynamic>? pendingAiEmergencyEvent;
+  final String? lastReplyText;
 
   VoiceAssistantState copyWith({
     VoiceAssistantStatus? status,
@@ -75,6 +92,10 @@ class VoiceAssistantState extends Equatable {
     VoiceNavigationEffect? navigationEffect,
     String? pendingDialPhone,
     bool clearPendingDialPhone = false,
+    Map<String, dynamic>? pendingAiEmergencyEvent,
+    bool clearPendingAiEmergencyEvent = false,
+    String? lastReplyText,
+    bool clearLastReplyText = false,
   }) {
     return VoiceAssistantState(
       status: status ?? this.status,
@@ -84,6 +105,12 @@ class VoiceAssistantState extends Equatable {
       pendingDialPhone: clearPendingDialPhone
           ? null
           : (pendingDialPhone ?? this.pendingDialPhone),
+      pendingAiEmergencyEvent: clearPendingAiEmergencyEvent
+          ? null
+          : (pendingAiEmergencyEvent ?? this.pendingAiEmergencyEvent),
+      lastReplyText: clearLastReplyText
+          ? null
+          : (lastReplyText ?? this.lastReplyText),
     );
   }
 
@@ -94,5 +121,7 @@ class VoiceAssistantState extends Equatable {
     currentTranscript,
     navigationEffect,
     pendingDialPhone,
+    pendingAiEmergencyEvent,
+    lastReplyText,
   ];
 }

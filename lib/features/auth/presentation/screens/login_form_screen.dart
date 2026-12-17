@@ -74,7 +74,8 @@ class _LoginFormScreenState extends State<LoginFormScreen> {
       unawaited(context.read<VibrationService>().confirm());
     } catch (_) {}
 
-    final Widget target = _selectedRole == UserRole.family
+    final resolvedRole = context.read<AuthCubit>().state.role;
+    final Widget target = resolvedRole == UserRole.family
         ? const FamilyShellScreen()
         : const ElderShellScreen();
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -11,11 +13,15 @@ import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/domain/entities/auth_session.dart';
+import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
+import '../../../family/presentation/cubit/family_cubits.dart';
 import '../../../way_home/presentation/cubit/way_home_cubit.dart';
 import '../../../way_home/presentation/screens/way_home_screen.dart';
 import '../../domain/entities/hospital_entity.dart';
 import '../../domain/entities/visit_plan_entity.dart';
+import '../../domain/repositories/healthcare_repository.dart';
 import '../cubit/healthcare_cubits.dart';
 import 'next_visit_screen.dart';
 
@@ -35,17 +41,49 @@ class HospitalsScreen extends StatefulWidget {
 class _HospitalsScreenState extends State<HospitalsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _selectedSpecialty = 'الكل';
+  bool _only24hEmergency = false;
+  StreamSubscription<String>? _syncErrSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _applyFilter();
+      try {
+        final repo = context.read<HealthcareRepository>();
+        _syncErrSub = repo.watchSyncErrors().listen((err) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(err)));
+        });
+      } catch (_) {}
+    });
+  }
 
   @override
   void dispose() {
+    _syncErrSub?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  String _resolveElderId() {
+    final auth = context.read<AuthCubit>().state;
+    if (auth.role == UserRole.family) {
+      final selected = context.read<SelectedElderCubit>().state.selectedElderId;
+      return selected.isNotEmpty ? selected : 'elder_nadia';
+    }
+    return auth.userId.isNotEmpty ? auth.userId : 'elder_nadia';
   }
 
   void _applyFilter() {
     context.read<HospitalsCubit>().filter(
       specialty: _selectedSpecialty,
       query: _searchController.text,
+      elderId: _resolveElderId(),
+      only24hEmergency: _only24hEmergency,
     );
   }
 
@@ -63,11 +101,12 @@ class _HospitalsScreenState extends State<HospitalsScreen> {
   Widget build(BuildContext context) {
     final c = context.rafiqColors;
     final l10n = context.l10n;
+    final elderId = _resolveElderId();
     final hospitals = context.watch<HospitalsCubit>().state;
     final upcomingVisit = context
         .watch<VisitsCubit>()
         .state
-        .where((v) => v.status == VisitStatus.upcoming)
+        .where((v) => v.elderId == elderId && v.status == VisitStatus.upcoming)
         .firstOrNull;
 
     final specialties = <(String key, String label)>[
@@ -83,7 +122,7 @@ class _HospitalsScreenState extends State<HospitalsScreen> {
     final mapMarkers = <RafiqMapMarker>[
       RafiqMapMarker(
         id: 'elder_home',
-        point: GeoPoint.heliopolisHome,
+        point: GeoPoint.agamiHome,
         title: l10n.isArabic ? 'موقعي' : 'My Location',
         color: c.primary,
         isElder: true,
@@ -150,6 +189,33 @@ class _HospitalsScreenState extends State<HospitalsScreen> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: FilterChip(
+                            key: const Key('filter_24h_emergency_chip'),
+                            label: Text(
+                              l10n.isArabic ? 'طوارئ 24 ساعة' : '24h Emergency',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: _only24hEmergency
+                                    ? Colors.white
+                                    : c.emergency,
+                              ),
+                            ),
+                            selected: _only24hEmergency,
+                            selectedColor: c.emergency,
+                            backgroundColor: c.emergencySurface,
+                            showCheckmark: false,
+                            side: BorderSide(color: c.emergencyBorder, width: 1.4),
+                            shape: const StadiumBorder(),
+                            onSelected: (sel) {
+                              VibrationService.of(context).tap();
+                              setState(() => _only24hEmergency = sel);
+                              _applyFilter();
+                            },
+                          ),
+                        ),
                         for (final spec in specialties)
                           Padding(
                             padding: const EdgeInsetsDirectional.only(end: 8),
@@ -191,9 +257,10 @@ class _HospitalsScreenState extends State<HospitalsScreen> {
                   ),
                   const SizedBox(height: 12),
                   RafiqMapView(
-                    center: GeoPoint.heliopolisHome,
+                    center: GeoPoint.agamiHome,
                     zoom: 14.2,
                     height: 184,
+                    showMyLocationDot: true,
                     markers: mapMarkers,
                   ),
                   const SizedBox(height: 12),

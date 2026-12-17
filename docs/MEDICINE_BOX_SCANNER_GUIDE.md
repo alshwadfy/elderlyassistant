@@ -3,7 +3,7 @@
 > **Audience:** Built for 1 developer with **zero prior AI experience**.  
 > **Estimated Time:** **2–3 days (~12–18 hours)** end-to-end.  
 > **Model Training Needed?** **No** — uses a free, pre-trained Vision AI API (`gemini-2.5-flash`) with strict JSON output.  
-> **Database Changes Needed?** **Zero** — your 19 BCNF PostgreSQL tables stay untouched.
+> **Database Changes Needed?** **Zero** — Printed Medicine Box OCR runs strictly in RAM and requires no changes to Node's 21 BCNF PostgreSQL tables.
 
 ---
 

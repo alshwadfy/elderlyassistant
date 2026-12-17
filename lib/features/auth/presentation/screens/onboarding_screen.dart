@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
+import '../../../../core/services/tts_service.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
@@ -37,8 +40,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             : '“Good morning $firstName. Metformin is scheduled at 1:00 PM.”',
       VoicePersona.family =>
         isArabic
-            ? '«صباح النور يا عم $firstName! طمئنّي عليك اليوم، أخذت دواءك؟»'
-            : '“Good morning Uncle $firstName! Have you taken your morning dose?”',
+            ? '«صباح النور يا $firstName! طمئنّي عليك اليوم، هل أخذت دواءك؟»'
+            : '“Good morning $firstName! Checking in — have you taken your morning dose?”',
       VoicePersona.warm =>
         isArabic
             ? '«صباح الخير يا $firstName!»'
@@ -56,8 +59,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   void _selectPersona(BuildContext context, VoicePersona persona) {
     VibrationService.of(context).tap();
-    context.read<AppSettingsCubit>().setVoicePersona(persona);
+    final settingsCubit = context.read<AppSettingsCubit>();
+    settingsCubit.setVoicePersona(persona);
     setState(() => _isPlayingSample = true);
+    final isArabic = context.l10n.isArabic;
+    final firstName = context.read<AuthCubit>().state.firstName;
+    final quote = _sampleQuoteFor(persona, firstName, isArabic)
+        .replaceAll('«', '')
+        .replaceAll('»', '');
+    unawaited(
+      TtsService.of(context).speak(
+        quote,
+        isArabic: isArabic,
+        speechRate: settingsCubit.state.numericSpeechRate,
+      ),
+    );
   }
 
   @override
@@ -186,9 +202,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     label: _ctaTextFor(settings.voicePersona, l10n),
                     icon: Icons.check_circle_outline_rounded,
                     onPressed: () {
-                      _throttle.run(() {
+                      _throttle.run(() async {
                         VibrationService.of(context).confirm();
-                        context.read<AuthCubit>().selectRole(UserRole.elder);
+                        await context
+                            .read<AuthCubit>()
+                            .completeOnboardingAuthentication(
+                              role: UserRole.elder,
+                            );
+                        if (!context.mounted) return;
                         Navigator.of(context).pushAndRemoveUntil(
                           MaterialPageRoute(
                             builder: (_) => const ElderShellScreen(),

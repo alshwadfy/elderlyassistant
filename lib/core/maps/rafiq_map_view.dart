@@ -3,8 +3,11 @@ import 'dart:math' as math;
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart' as fm;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart' as ll;
 
 import '../config/app_config.dart';
 import '../services/location_service.dart';
@@ -116,6 +119,8 @@ class RafiqMapView extends StatefulWidget {
     this.bottomStartBadge,
     VoidCallback? onMapTap,
     VoidCallback? onTapMap,
+    this.onTapLatLng,
+    this.showMyLocationDot = false,
     this.showRecenterButton = true,
     this.forceNativeGoogleMap = false,
   }) : onMapTap = onMapTap ?? onTapMap;
@@ -130,6 +135,8 @@ class RafiqMapView extends StatefulWidget {
   final Widget? topEndOverlay;
   final Widget? bottomStartBadge;
   final VoidCallback? onMapTap;
+  final ValueChanged<GeoPoint>? onTapLatLng;
+  final bool showMyLocationDot;
   final bool showRecenterButton;
   final bool forceNativeGoogleMap;
 
@@ -192,12 +199,56 @@ class RafiqMapView extends StatefulWidget {
         .toSet();
   }
 
+  List<fm.Marker> buildOsmMarkers() {
+    return markers
+        .map(
+          (m) => fm.Marker(
+            point: ll.LatLng(m.position.latitude, m.position.longitude),
+            width: 48,
+            height: 48,
+            child: _PinBadge(marker: m),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  List<fm.Polyline> buildOsmPolylines() {
+    return routes
+        .where((r) => r.points.length >= 2)
+        .map(
+          (r) => fm.Polyline(
+            points: r.points
+                .map((p) => ll.LatLng(p.latitude, p.longitude))
+                .toList(growable: false),
+            color: r.color,
+            strokeWidth: r.width.toDouble(),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  List<fm.CircleMarker> buildOsmCircles() {
+    return zones
+        .map(
+          (z) => fm.CircleMarker(
+            point: ll.LatLng(z.center.latitude, z.center.longitude),
+            radius: z.radiusMeters,
+            useRadiusInMeter: true,
+            color: z.fillColor,
+            borderColor: z.strokeColor,
+            borderStrokeWidth: 2,
+          ),
+        )
+        .toList(growable: false);
+  }
+
   @override
   State<RafiqMapView> createState() => _RafiqMapViewState();
 }
 
 class _RafiqMapViewState extends State<RafiqMapView> {
   GoogleMapController? _googleController;
+  final fm.MapController _osmController = fm.MapController();
   final TransformationController _previewTransform = TransformationController();
 
   bool get _isFlutterTestEnvironment {
@@ -215,24 +266,39 @@ class _RafiqMapViewState extends State<RafiqMapView> {
     return isMobile && AppConfig.isGoogleMapsConfigured;
   }
 
+  bool get _useOpenStreetMap =>
+      !_isFlutterTestEnvironment && !_useNativeGoogleMap;
+
   @override
   void didUpdateWidget(covariant RafiqMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.center != widget.center && _googleController != null) {
-      unawaited(
-        _googleController!.animateCamera(
-          CameraUpdate.newLatLngZoom(
-            LatLng(widget.center.latitude, widget.center.longitude),
-            widget.zoom,
+    if (oldWidget.center != widget.center) {
+      if (_googleController != null) {
+        unawaited(
+          _googleController!.animateCamera(
+            CameraUpdate.newLatLngZoom(
+              LatLng(widget.center.latitude, widget.center.longitude),
+              widget.zoom,
+            ),
           ),
-        ),
-      );
+        );
+      } else if (_useOpenStreetMap) {
+        try {
+          _osmController.move(
+            ll.LatLng(widget.center.latitude, widget.center.longitude),
+            widget.zoom,
+          );
+        } catch (_) {
+          // Map controller may not be attached yet on first frame.
+        }
+      }
     }
   }
 
   @override
   void dispose() {
     _googleController?.dispose();
+    _osmController.dispose();
     _previewTransform.dispose();
     super.dispose();
   }
@@ -247,9 +313,37 @@ class _RafiqMapViewState extends State<RafiqMapView> {
           ),
         ),
       );
+    } else if (_useOpenStreetMap) {
+      try {
+        _osmController.move(
+          ll.LatLng(widget.center.latitude, widget.center.longitude),
+          widget.zoom,
+        );
+      } catch (_) {}
     } else {
       _previewTransform.value = Matrix4.identity();
     }
+  }
+
+  fm.Marker _buildBlueLocationDotMarker(GeoPoint point) {
+    return fm.Marker(
+      point: ll.LatLng(point.latitude, point.longitude),
+      width: 24,
+      height: 24,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF2563EB),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 3),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF2563EB).withValues(alpha: 0.45),
+              blurRadius: 8,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -284,6 +378,12 @@ class _RafiqMapViewState extends State<RafiqMapView> {
                       markers: widget.buildGoogleMarkers(),
                       polylines: widget.buildGooglePolylines(),
                       circles: widget.buildGoogleCircles(),
+                      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                        Factory<OneSequenceGestureRecognizer>(
+                          () => EagerGestureRecognizer(),
+                        ),
+                      },
+                      myLocationEnabled: widget.showMyLocationDot,
                       myLocationButtonEnabled: false,
                       zoomControlsEnabled: false,
                       compassEnabled: false,
@@ -291,9 +391,60 @@ class _RafiqMapViewState extends State<RafiqMapView> {
                       onMapCreated: (ctrl) {
                         _googleController = ctrl;
                       },
-                      onTap: widget.onMapTap != null
-                          ? (_) => widget.onMapTap!()
+                      onTap: (widget.onTapLatLng != null || widget.onMapTap != null)
+                          ? (pos) {
+                              widget.onTapLatLng?.call(
+                                GeoPoint(pos.latitude, pos.longitude),
+                              );
+                              widget.onMapTap?.call();
+                            }
                           : null,
+                    )
+                  : _useOpenStreetMap
+                  ? fm.FlutterMap(
+                      mapController: _osmController,
+                      options: fm.MapOptions(
+                        initialCenter: ll.LatLng(
+                          widget.center.latitude,
+                          widget.center.longitude,
+                        ),
+                        initialZoom: widget.zoom,
+                        minZoom: 3,
+                        maxZoom: 19,
+                        onTap:
+                            (widget.onTapLatLng != null ||
+                                widget.onMapTap != null)
+                            ? (_, pos) {
+                                widget.onTapLatLng?.call(
+                                  GeoPoint(pos.latitude, pos.longitude),
+                                );
+                                widget.onMapTap?.call();
+                              }
+                            : null,
+                      ),
+                      children: [
+                        fm.TileLayer(
+                          urlTemplate:
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'com.rafiq.elderlyassistant',
+                          tileBuilder: c.isDark
+                              ? fm.darkModeTileBuilder
+                              : null,
+                        ),
+                        if (widget.zones.isNotEmpty)
+                          fm.CircleLayer(circles: widget.buildOsmCircles()),
+                        if (widget.routes.isNotEmpty)
+                          fm.PolylineLayer(
+                            polylines: widget.buildOsmPolylines(),
+                          ),
+                        fm.MarkerLayer(
+                          markers: [
+                            if (widget.showMyLocationDot)
+                              _buildBlueLocationDotMarker(widget.center),
+                            ...widget.buildOsmMarkers(),
+                          ],
+                        ),
+                      ],
                     )
                   : _InteractivePreviewCanvas(
                       center: widget.center,
@@ -302,6 +453,7 @@ class _RafiqMapViewState extends State<RafiqMapView> {
                       zones: widget.zones,
                       transformController: _previewTransform,
                       onTap: widget.onMapTap,
+                      onTapLatLng: widget.onTapLatLng,
                     ),
             ),
             if (widget.topStartBadge != null)
@@ -321,6 +473,30 @@ class _RafiqMapViewState extends State<RafiqMapView> {
                 bottom: 12,
                 start: 12,
                 child: widget.bottomStartBadge!,
+              ),
+            if (_useOpenStreetMap)
+              PositionedDirectional(
+                bottom: 12,
+                end: widget.showRecenterButton ? 68 : 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surface.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: c.cardBorder),
+                  ),
+                  child: Text(
+                    '© OpenStreetMap',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                ),
               ),
             if (widget.showRecenterButton)
               PositionedDirectional(
@@ -363,6 +539,7 @@ class _InteractivePreviewCanvas extends StatelessWidget {
     required this.zones,
     required this.transformController,
     required this.onTap,
+    required this.onTapLatLng,
   });
 
   final GeoPoint center;
@@ -371,6 +548,7 @@ class _InteractivePreviewCanvas extends StatelessWidget {
   final List<RafiqMapZone> zones;
   final TransformationController transformController;
   final VoidCallback? onTap;
+  final ValueChanged<GeoPoint>? onTapLatLng;
 
   Offset _project(GeoPoint point, Size size, _GeoBounds bounds) {
     final dxRatio = bounds.lngSpan < 1e-6
@@ -407,7 +585,32 @@ class _InteractivePreviewCanvas extends StatelessWidget {
           maxScale: 2.6,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: onTap,
+            onTap: (onTap != null && onTapLatLng == null) ? onTap : null,
+            onTapUp: onTapLatLng == null
+                ? null
+                : (details) {
+                    final dx = size.width <= 0
+                        ? 0.5
+                        : (details.localPosition.dx / size.width).clamp(
+                            0.0,
+                            1.0,
+                          );
+                    final dy = size.height <= 0
+                        ? 0.5
+                        : (details.localPosition.dy / size.height).clamp(
+                            0.0,
+                            1.0,
+                          );
+                    final latDelta = -(dy - 0.5) * 0.008;
+                    final lngDelta = (dx - 0.5) * 0.008;
+                    onTapLatLng!(
+                      GeoPoint(
+                        center.latitude + latDelta,
+                        center.longitude + lngDelta,
+                      ),
+                    );
+                    onTap?.call();
+                  },
             child: CustomPaint(
               size: size,
               painter: _PreviewMapPainter(

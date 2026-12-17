@@ -338,6 +338,43 @@ class _UpcomingVisitHeroCard extends StatelessWidget {
                 ),
               ),
             ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onEdit,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(0, 44),
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: Text(l10n.editBtn),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: Key('cancel_hero_visit_${visit.appointmentId}'),
+                    onPressed: onCancel,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(0, 44),
+                    ),
+                    icon: const Icon(Icons.cancel_outlined, size: 18),
+                    label: Text(l10n.cancel),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       );

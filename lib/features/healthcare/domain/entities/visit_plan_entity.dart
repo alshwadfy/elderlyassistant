@@ -55,17 +55,24 @@ class VisitPlanEntity extends Equatable {
       isArabic ? timeLabelAr : timeLabelEn;
 
   factory VisitPlanEntity.fromJson(Map<String, dynamic> json) {
-    final rawStatus = (json['status'] ?? 'upcoming').toString();
+    final rawStatus = (json['status'] ?? 'upcoming').toString().toLowerCase();
     return VisitPlanEntity(
-      appointmentId: (json['appointment_id'] ?? '').toString(),
-      elderId: (json['elder_id'] ?? json['user_id'] ?? 'elder_hassan')
+      appointmentId:
+          (json['appointment_id'] ?? json['visit_id'] ?? json['id'] ?? '')
+              .toString(),
+      elderId: (json['elder_id'] ?? json['user_id'] ?? 'elder_nadia')
           .toString(),
-      elderName: (json['elder_name'] ?? 'حسن إبراهيم').toString(),
-      doctorId: (json['provider_id'] ?? json['doctor_id'] ?? 'hosp_amal')
-          .toString(),
+      elderName: (json['elder_name'] ?? 'الحجة نادية سعيد').toString(),
+      doctorId:
+          (json['hospital_id'] ??
+                  json['provider_id'] ??
+                  json['doctor_id'] ??
+                  'hosp_agami')
+              .toString(),
       doctorName: (json['doctor_name'] ?? '').toString(),
       doctorType: (json['doctor_type'] ?? '').toString(),
-      hospitalName: (json['hospital_name'] ?? 'مستشفى الأمل').toString(),
+      hospitalName: (json['hospital_name'] ?? 'مستشفى العجمي النموذجي')
+          .toString(),
       department: (json['department'] ?? 'العيادات الخارجية').toString(),
       specialty: (json['specialty'] ?? 'القلب').toString(),
       dateTime: json['scheduled_at'] != null
@@ -77,7 +84,7 @@ class VisitPlanEntity extends Equatable {
       timeLabelAr: (json['time_label_ar'] ?? '10:00 ص').toString(),
       timeLabelEn: (json['time_label_en'] ?? '10:00 AM').toString(),
       address: (json['address'] ?? '').toString(),
-      companionName: (json['companion_name'] ?? 'فاطمة أحمد').toString(),
+      companionName: (json['companion_name'] ?? 'فاطمة حسن').toString(),
       companionRelation:
           (json['companion_relation'] ?? 'الابنة · المرافق المحدد').toString(),
       companionPhone: (json['companion_phone'] ?? '+20 10 1234 5678')

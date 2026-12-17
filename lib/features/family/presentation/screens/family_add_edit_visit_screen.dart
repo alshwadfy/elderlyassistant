@@ -4,6 +4,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
+import '../../../../core/utils/arabic_digits.dart';
+import '../../../../core/utils/date_formatters.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/safe_tap.dart';
 import '../../../healthcare/domain/entities/visit_plan_entity.dart';
@@ -27,6 +29,7 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
   final TapThrottle _throttle = TapThrottle();
   late final TextEditingController _doctorCtrl;
   late final TextEditingController _specialtyCtrl;
+  late final TextEditingController _customHospitalCtrl;
   late final TextEditingController _dateCtrl;
   late final TextEditingController _timeCtrl;
   late final TextEditingController _noteCtrl;
@@ -38,14 +41,22 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
   void initState() {
     super.initState();
     final v = widget.existingVisit;
-    _doctorCtrl = TextEditingController(text: v?.doctorName ?? 'د. كريم نبيل');
+    final defaultDate = DateTime.now().add(const Duration(days: 7));
+    _doctorCtrl = TextEditingController(text: v?.doctorName ?? 'د. كريم منصور');
     _specialtyCtrl = TextEditingController(text: v?.specialty ?? 'القلب');
-    _dateCtrl = TextEditingController(text: v?.dateLabelAr ?? '5 نوفمبر 2026');
+    _customHospitalCtrl = TextEditingController(
+      text: v?.hospitalName ?? '',
+    );
+    _dateCtrl = TextEditingController(
+      text:
+          v?.dateLabelAr ??
+          '${defaultDate.year}-${defaultDate.month.toString().padLeft(2, '0')}-${defaultDate.day.toString().padLeft(2, '0')}',
+    );
     _timeCtrl = TextEditingController(text: v?.timeLabelAr ?? '10:30 ص');
     _noteCtrl = TextEditingController(
       text: v?.familyNote ?? 'إحضار نتائج الفحوصات وقائمة الأدوية الحالية.',
     );
-    _selectedHospitalId = v?.doctorId ?? 'hosp_amal';
+    _selectedHospitalId = v?.doctorId ?? 'hosp_agami';
     _selectedCompanionName = v?.companionName ?? 'فاطمة';
   }
 
@@ -53,10 +64,55 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
   void dispose() {
     _doctorCtrl.dispose();
     _specialtyCtrl.dispose();
+    _customHospitalCtrl.dispose();
     _dateCtrl.dispose();
     _timeCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
+  }
+
+  DateTime _parseVisitDateTime(String dateRaw, String timeRaw) {
+    final fallback = DateTime.now().add(const Duration(days: 7));
+    final asciiDate = ArabicDigits.toWesternDigits(dateRaw.trim());
+    final asciiTime = ArabicDigits.toWesternDigits(timeRaw.trim()).toLowerCase();
+
+    var year = fallback.year;
+    var month = fallback.month;
+    var day = fallback.day;
+
+    final isoParsed = DateTime.tryParse(asciiDate);
+    if (isoParsed != null) {
+      year = isoParsed.year;
+      month = isoParsed.month;
+      day = isoParsed.day;
+    } else {
+      final dmy = RegExp(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$')
+          .firstMatch(asciiDate);
+      if (dmy != null) {
+        day = int.tryParse(dmy.group(1)!) ?? day;
+        month = int.tryParse(dmy.group(2)!) ?? month;
+        year = int.tryParse(dmy.group(3)!) ?? year;
+      }
+    }
+
+    var hour = 10;
+    var minute = 30;
+    final tm = RegExp(r'(\d{1,2})(?::(\d{2}))?').firstMatch(asciiTime);
+    if (tm != null) {
+      hour = int.tryParse(tm.group(1)!) ?? 10;
+      minute = int.tryParse(tm.group(2) ?? '0') ?? 0;
+      final isPm = asciiTime.contains('م') || asciiTime.contains('pm');
+      final isAm = asciiTime.contains('ص') || asciiTime.contains('am');
+      if (isPm && hour < 12) hour += 12;
+      if (isAm && hour == 12) hour = 0;
+    }
+    return DateTime(
+      year,
+      month.clamp(1, 12),
+      day.clamp(1, 31),
+      hour.clamp(0, 23),
+      minute.clamp(0, 59),
+    );
   }
 
   void _save() {
@@ -72,12 +128,28 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
       }
 
       final activeElder = context.read<SelectedElderCubit>().state.activeElder;
-      final hospitals = context.read<HospitalsCubit>().state;
+      final hospitals = context
+          .read<HospitalsCubit>()
+          .allSavedHospitals
+          .where(
+            (h) =>
+                activeElder.elderId.isEmpty ||
+                h.elderId == activeElder.elderId ||
+                h.elderId.isEmpty,
+          )
+          .toList(growable: false);
       final hosp =
           hospitals
               .where((h) => h.providerId == _selectedHospitalId)
               .firstOrNull ??
-          hospitals.first;
+          hospitals.firstOrNull;
+      final hospitalId = hosp?.providerId ?? 'hosp_custom';
+      final hospitalName = hosp?.name ??
+          (_customHospitalCtrl.text.trim().isNotEmpty
+              ? _customHospitalCtrl.text.trim()
+              : (l10n.isArabic ? 'عيادة خارجية' : 'Outpatient Clinic'));
+      final hospitalAddress = hosp?.address ?? activeElder.homeAddress;
+
       final contacts = context.read<FamilyContactsCubit>().state;
       final companion =
           contacts
@@ -85,11 +157,12 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
               .firstOrNull ??
           contacts.firstOrNull;
 
+      final parsedDt = _parseVisitDateTime(_dateCtrl.text, _timeCtrl.text);
       final dateStr = _dateCtrl.text.trim().isEmpty
-          ? '5 نوفمبر 2026'
+          ? DateFormatters.formatShortDate(parsedDt, isArabic: true)
           : _dateCtrl.text.trim();
       final timeStr = _timeCtrl.text.trim().isEmpty
-          ? '10:30 ص'
+          ? DateFormatters.formatTime(parsedDt, isArabic: true)
           : _timeCtrl.text.trim();
 
       final visitsCubit = context.read<VisitsCubit>();
@@ -98,17 +171,18 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
       if (widget.existingVisit != null) {
         visitsCubit.updateVisit(
           widget.existingVisit!.copyWith(
-            doctorId: hosp.providerId,
+            doctorId: hospitalId,
             doctorName: doctor,
-            hospitalName: hosp.name,
+            hospitalName: hospitalName,
             specialty: _specialtyCtrl.text.trim().isEmpty
                 ? 'عام'
                 : _specialtyCtrl.text.trim(),
+            dateTime: parsedDt,
             dateLabelAr: dateStr,
             dateLabelEn: dateStr,
             timeLabelAr: timeStr,
-            timeLabelEn: timeStr,
-            address: hosp.address,
+            timeLabelEn: DateFormatters.formatTime(parsedDt, isArabic: false),
+            address: hospitalAddress,
             companionName: companion?.name ?? _selectedCompanionName,
             companionRelation:
                 '${companion?.relation ?? "الابنة"} · المرافق المحدد',
@@ -120,22 +194,24 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
         visitsCubit.addVisit(
           VisitPlanEntity(
             appointmentId: 'visit_${DateTime.now().microsecondsSinceEpoch}',
-            elderId: activeElder.elderId,
+            elderId: activeElder.elderId.isEmpty
+                ? 'elder_nadia'
+                : activeElder.elderId,
             elderName: activeElder.name,
-            doctorId: hosp.providerId,
+            doctorId: hospitalId,
             doctorName: doctor,
             doctorType: _specialtyCtrl.text.trim(),
-            hospitalName: hosp.name,
+            hospitalName: hospitalName,
             department: 'العيادات الخارجية',
             specialty: _specialtyCtrl.text.trim().isEmpty
                 ? 'عام'
                 : _specialtyCtrl.text.trim(),
-            dateTime: DateTime.now().add(const Duration(days: 7)),
+            dateTime: parsedDt,
             dateLabelAr: dateStr,
             dateLabelEn: dateStr,
             timeLabelAr: timeStr,
-            timeLabelEn: timeStr,
-            address: hosp.address,
+            timeLabelEn: DateFormatters.formatTime(parsedDt, isArabic: false),
+            address: hospitalAddress,
             companionName: companion?.name ?? _selectedCompanionName,
             companionRelation:
                 '${companion?.relation ?? "الابنة"} · المرافق المحدد',
@@ -154,7 +230,18 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
     final c = context.rafiqColors;
     final l10n = context.l10n;
     final isEditing = widget.existingVisit != null;
-    final hospitals = context.watch<HospitalsCubit>().state;
+    final activeElder = context.watch<SelectedElderCubit>().state.activeElder;
+    context.watch<HospitalsCubit>();
+    final hospitals = context
+        .read<HospitalsCubit>()
+        .allSavedHospitals
+        .where(
+          (h) =>
+              activeElder.elderId.isEmpty ||
+              h.elderId == activeElder.elderId ||
+              h.elderId.isEmpty,
+        )
+        .toList(growable: false);
     final contacts = context.watch<FamilyContactsCubit>().state;
 
     return RafiqMeshScaffold(
@@ -182,27 +269,39 @@ class _FamilyAddEditVisitScreenState extends State<FamilyAddEditVisitScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
-                      initialValue:
-                          hospitals.any(
-                            (h) => h.providerId == _selectedHospitalId,
-                          )
-                          ? _selectedHospitalId
-                          : hospitals.first.providerId,
-                      items: hospitals
-                          .map(
-                            (h) => DropdownMenuItem(
-                              value: h.providerId,
-                              child: Text(h.name),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) {
-                          setState(() => _selectedHospitalId = v);
-                        }
-                      },
-                    ),
+                    if (hospitals.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        initialValue:
+                            hospitals.any(
+                              (h) => h.providerId == _selectedHospitalId,
+                            )
+                            ? _selectedHospitalId
+                            : hospitals.first.providerId,
+                        items: hospitals
+                            .map(
+                              (h) => DropdownMenuItem(
+                                value: h.providerId,
+                                child: Text(h.name),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            setState(() => _selectedHospitalId = v);
+                          }
+                        },
+                      )
+                    else
+                      TextField(
+                        key: const Key('visit_custom_hospital_field'),
+                        controller: _customHospitalCtrl,
+                        decoration: InputDecoration(
+                          hintText: l10n.isArabic
+                              ? 'اسم المستشفى أو العيادة'
+                              : 'Hospital or Clinic Name',
+                          prefixIcon: const Icon(Icons.local_hospital_outlined),
+                        ),
+                      ),
                     const SizedBox(height: 14),
                     Text(
                       l10n.famDoctorNameLabel,

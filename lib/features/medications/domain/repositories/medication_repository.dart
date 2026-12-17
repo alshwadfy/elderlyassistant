@@ -24,10 +24,11 @@ abstract interface class MedicationRepository {
   /// Returns the matched reminder title, or `null` if a non-empty query matched nothing.
   String? logDoseByMedicationName(
     String? medicationQuery, {
-    String elderId = 'elder_hassan',
+    String elderId = 'elder_nadia',
   });
 
   void refillStock(String reminderId, {int addCount = 30});
+  void snoozeReminder(String reminderId, {int minutes = 10});
 
   void addReminder(ReminderEntity reminder);
   void updateReminder(ReminderEntity updated);

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/maps/rafiq_map_view.dart';
 import '../../../../core/services/external_launcher_service.dart';
+import '../../../../core/services/tts_service.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
@@ -13,15 +16,58 @@ import '../../../../core/widgets/safe_tap.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
 import '../../../family/presentation/cubit/family_cubits.dart';
+import '../../../settings/presentation/cubit/app_settings_cubit.dart';
 import '../cubit/way_home_cubit.dart';
+import 'way_home_arrived_screen.dart';
 
 /// Help Me Find My Way Home (`ساعدني أرجع للبيت`) matching Figma v4 `117:1608`:
 /// - Real Google Maps integration (`RafiqMapView`) with walking route polyline,
 ///   destination marker, and live elder GPS marker
 /// - Tactile `navigationStep()` vibration on step advance & `confirm()` on arrival
-/// - External Google Maps turn-by-turn handoff + one-tap family dialer
-class WayHomeScreen extends StatelessWidget {
+/// - Live `GET /api/way-home/route` + `TtsService` voice guidance
+class WayHomeScreen extends StatefulWidget {
   const WayHomeScreen({super.key});
+
+  @override
+  State<WayHomeScreen> createState() => _WayHomeScreenState();
+}
+
+class _WayHomeScreenState extends State<WayHomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final auth = context.read<AuthCubit>().state;
+      final settings = context.read<AppSettingsCubit>().state;
+      final cubit = context.read<WayHomeCubit>();
+      final isHospitalDest = cubit.state.destinationName != null;
+      unawaited(
+        cubit.loadLiveRoute(
+          elderId: auth.userId.isNotEmpty ? auth.userId : 'elder_nadia',
+          destination: cubit.state.destinationPoint,
+          destinationName: cubit.state.destinationName,
+          destinationAddress: cubit.state.destinationAddress ?? auth.homeAddress,
+          mode: isHospitalDest ? 'driving' : 'walking',
+          locationConsentEnabled: settings.locationWhileUsingEnabled,
+        ),
+      );
+    });
+  }
+
+  void _speakStep(BuildContext context, WayHomeStep step) {
+    final settings = context.read<AppSettingsCubit>().state;
+    final isArabic = settings.isArabic;
+    final text =
+        '${step.instruction(isArabic: isArabic)}. ${step.subInstruction(isArabic: isArabic)}';
+    unawaited(
+      TtsService.of(context).speak(
+        text,
+        isArabic: isArabic,
+        speechRate: settings.numericSpeechRate,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,11 +91,14 @@ class WayHomeScreen extends StatelessWidget {
 
     void handleAdvanceStep() {
       cubit.advanceStep();
-      final nextIndex = (wayHome.currentStepIndex + 1);
-      if (nextIndex >= WayHomeState.routeSteps.length - 1) {
+      final nextState = cubit.state;
+      if (nextState.hasArrived) {
         VibrationService.of(context).confirm();
       } else {
         VibrationService.of(context).navigationStep();
+      }
+      if (nextState.isVoiceGuidanceActive) {
+        _speakStep(context, nextState.currentStep);
       }
     }
 
@@ -101,6 +150,7 @@ class WayHomeScreen extends StatelessWidget {
                     center: wayHome.currentPosition,
                     zoom: 16.0,
                     height: 236,
+                    showMyLocationDot: true,
                     markers: mapMarkers,
                     routes: mapRoutes,
                     onTapMap: handleAdvanceStep,
@@ -280,6 +330,24 @@ class WayHomeScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  if (wayHome.hasArrived) ...[
+                    RafiqGradientButton(
+                      key: const Key('way_home_confirm_arrival_btn'),
+                      label: l10n.isArabic
+                          ? 'تأكيد الوصول للمنزل'
+                          : 'Confirm Safe Arrival',
+                      icon: Icons.home_rounded,
+                      gradientColors: [c.success, const Color(0xFF059669)],
+                      onPressed: () {
+                        VibrationService.of(context).confirm();
+                        SafeNavigator.push(
+                          context,
+                          WayHomeArrivedScreen(homeAddress: destAddress),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   if (wayHome.isVoiceGuidanceActive)
                     SizedBox(
                       height: 58,
@@ -287,6 +355,7 @@ class WayHomeScreen extends StatelessWidget {
                         onPressed: () {
                           VibrationService.of(context).tap();
                           cubit.toggleVoiceGuidance();
+                          unawaited(TtsService.of(context).stop());
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: c.success,
@@ -310,6 +379,7 @@ class WayHomeScreen extends StatelessWidget {
                       onPressed: () {
                         VibrationService.of(context).confirm();
                         cubit.toggleVoiceGuidance();
+                        _speakStep(context, step);
                       },
                     ),
                   const SizedBox(height: 10),

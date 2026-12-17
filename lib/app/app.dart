@@ -41,11 +41,13 @@ class MyApp extends StatelessWidget {
         brightness: Brightness.light,
         highContrast: settings.highContrast,
         letterSpacing: settings.letterSpacing,
+        isArabic: settings.isArabic,
       ),
       darkTheme: AppTheme.themeFor(
         brightness: Brightness.dark,
         highContrast: settings.highContrast,
         letterSpacing: settings.letterSpacing,
+        isArabic: settings.isArabic,
       ),
       themeMode: settings.themeMode,
       locale: settings.locale,

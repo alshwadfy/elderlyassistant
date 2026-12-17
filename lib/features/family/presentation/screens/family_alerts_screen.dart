@@ -14,6 +14,8 @@ import '../cubit/family_cubits.dart';
 import 'family_active_sos_screen.dart';
 import 'family_incoming_sos_screen.dart';
 import 'family_portal_header.dart';
+import 'family_reminders_screen.dart';
+import 'weekly_report_screen.dart';
 
 /// Family Notifications Center (`223:4237` `مركز تنبيهات العائلة`):
 /// - 4-way segmented filter (`الكل | الأدوية | الطوارئ | اليومي`)
@@ -33,9 +35,17 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
   Widget build(BuildContext context) {
     final c = context.rafiqColors;
     final l10n = context.l10n;
-    final alerts = context.watch<FamilyAlertsCubit>().state;
+    final selectedElderId = context.select<SelectedElderCubit, String>(
+      (b) => b.state.selectedElderId,
+    );
+    final alerts = context
+        .watch<FamilyAlertsCubit>()
+        .state
+        .where((a) => selectedElderId.isEmpty || a.elderId == selectedElderId)
+        .toList(growable: false);
     final alertsCubit = context.read<FamilyAlertsCubit>();
     final feed = context.watch<FamilyNotificationsCubit>().state;
+    final notifsCubit = context.read<FamilyNotificationsCubit>();
     final caregiverName = context.select<AuthCubit, String>(
       (b) => b.state.firstName,
     );
@@ -45,7 +55,17 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
         _category == FamilyNotificationCategory.all ||
         _category == FamilyNotificationCategory.sos;
 
-    final filteredFeed = feed
+    final elderFeed = feed
+        .where(
+          (item) =>
+              selectedElderId.isEmpty ||
+              item.elderId.isEmpty ||
+              item.elderId == selectedElderId,
+        )
+        .toList(growable: false);
+    final unreadCount = elderFeed.where((n) => !n.isRead).length;
+
+    final filteredFeed = elderFeed
         .where((item) {
           if (_category == FamilyNotificationCategory.all) return true;
           return item.category == _category;
@@ -93,7 +113,26 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
                       setState(() => _category = cat);
                     },
                   ),
-                  const SizedBox(height: 14),
+                  if (unreadCount > 0) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton.icon(
+                        key: const Key('family_mark_all_read_btn'),
+                        onPressed: () {
+                          VibrationService.of(context).tap();
+                          notifsCubit.markAllRead();
+                        },
+                        icon: const Icon(Icons.done_all_rounded, size: 18),
+                        label: Text(
+                          l10n.isArabic
+                              ? 'تحديد الكل كمقروء'
+                              : 'Mark all read',
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
                   if (showSosSection)
                     for (final alert in alerts)
                       Padding(
@@ -273,6 +312,48 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
                       child: RafiqFrostedCard(
                         padding: const EdgeInsets.all(14),
                         borderRadius: 18,
+                        borderColor: !notif.isRead
+                            ? c.primary.withValues(alpha: 0.45)
+                            : null,
+                        onTap: () {
+                          VibrationService.of(context).tap();
+                          final target = notif.targetScreen;
+                          if (target == 'sos' ||
+                              notif.category ==
+                                  FamilyNotificationCategory.sos) {
+                            final matchedAlert =
+                                alerts
+                                    .where((a) => a.alertId == notif.referenceId)
+                                    .firstOrNull ??
+                                alerts.firstOrNull;
+                            if (matchedAlert != null) {
+                              SafeNavigator.push(
+                                context,
+                                matchedAlert.isAcknowledged
+                                    ? FamilyActiveSosScreen(
+                                        alertId: matchedAlert.alertId,
+                                      )
+                                    : FamilyIncomingSosScreen(
+                                        alert: matchedAlert,
+                                      ),
+                              );
+                            }
+                          } else if (target == 'reminders' ||
+                              notif.category ==
+                                  FamilyNotificationCategory.meds) {
+                            SafeNavigator.push(
+                              context,
+                              const FamilyRemindersScreen(),
+                            );
+                          } else if (target == 'weekly_report' ||
+                              notif.category ==
+                                  FamilyNotificationCategory.daily) {
+                            SafeNavigator.push(
+                              context,
+                              const WeeklyReportScreen(),
+                            );
+                          }
+                        },
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

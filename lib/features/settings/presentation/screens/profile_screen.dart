@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
@@ -17,6 +19,7 @@ import '../../../family/presentation/screens/family_shell_screen.dart';
 import '../cubit/app_settings_cubit.dart';
 import 'appearance_screen.dart';
 import 'edit_profile_screen.dart';
+import 'elder_medical_card_screen.dart';
 import 'font_contrast_screen.dart';
 import 'medicine_alerts_screen.dart';
 import 'voice_speech_screen.dart';
@@ -57,7 +60,7 @@ class ProfileScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 1. User Card (`حسن إبراهيم` · dynamic avatar + Edit button)
+                  // 1. User Card (`الحجة نادية سعيد` · dynamic avatar + Edit button)
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -107,13 +110,10 @@ class ProfileScreen extends StatelessWidget {
                           ),
                         ),
                         OutlinedButton(
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const EditProfileScreen(),
-                              ),
-                            );
-                          },
+                          onPressed: () => SafeNavigator.push(
+                            context,
+                            const EditProfileScreen(),
+                          ),
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(74, 48),
                             foregroundColor: c.primary,
@@ -124,7 +124,87 @@ class ProfileScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (auth.pairingCode.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      key: const Key('elder_pairing_code_card'),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: c.primaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: c.primary.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.link_rounded, color: c.primary, size: 24),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.isArabic
+                                      ? 'كود ربط العائلة الخاص بك'
+                                      : 'Your Family Pairing Code',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  auth.pairingCode,
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: auth.pairingCode),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    l10n.isArabic
+                                        ? 'تم نسخ كود الربط (${auth.pairingCode})'
+                                        : 'Pairing code copied (${auth.pairingCode})',
+                                  ),
+                                ),
+                              );
+                            },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(84, 48),
+                              shape: const StadiumBorder(),
+                            ),
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            label: Text(l10n.isArabic ? 'نسخ' : 'Copy'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
+
+                  _SettingsRow(
+                    title: l10n.elderMedicalCardTitle,
+                    subtitle: l10n.isArabic
+                        ? 'فصيلة الدم، الحساسية، والطبيب (يعمل بدون إنترنت)'
+                        : 'Blood type, allergies & physician (Offline ready)',
+                    icon: Icons.medical_information_rounded,
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const ElderMedicalCardScreen(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
 
                   _SettingsRow(
                     title: l10n.appearanceTitle,
@@ -134,10 +214,9 @@ class ProfileScreen extends StatelessWidget {
                     icon: c.isDark
                         ? Icons.nightlight_round
                         : Icons.wb_sunny_rounded,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const AppearanceScreen(),
-                      ),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const AppearanceScreen(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -148,10 +227,9 @@ class ProfileScreen extends StatelessWidget {
                         ? l10n.highContrastMode
                         : '${l10n.fontSize} · ${l10n.digits((settings.fontScale * 100).round())}%',
                     icon: Icons.text_fields_rounded,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const FontContrastScreen(),
-                      ),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const FontContrastScreen(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -161,10 +239,9 @@ class ProfileScreen extends StatelessWidget {
                     subtitle:
                         '${settings.voicePersonaLabel(isArabic: l10n.isArabic)} · ${settings.speechSpeedLabel(isArabic: l10n.isArabic)}',
                     icon: Icons.record_voice_over_rounded,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const VoiceSpeechScreen(),
-                      ),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const VoiceSpeechScreen(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -174,10 +251,9 @@ class ProfileScreen extends StatelessWidget {
                     subtitle:
                         '${l10n.digits(contactsCount)} ${l10n.elderFamilySub}',
                     icon: Icons.people_alt_rounded,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const ElderFamilyScreen(),
-                      ),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const ElderFamilyScreen(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -188,10 +264,9 @@ class ProfileScreen extends StatelessWidget {
                       isArabic: l10n.isArabic,
                     ),
                     icon: Icons.notifications_active_outlined,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const MedicineAlertsScreen(),
-                      ),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const MedicineAlertsScreen(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -268,24 +343,27 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
 
-                  // Switch to Family Mobile Portal (`فاطمة أحمد`)
-                  _SettingsRow(
-                    title: l10n.switchToFamilyPortal,
-                    subtitle: l10n.roleFamily,
-                    icon: Icons.family_restroom_rounded,
-                    onTap: () {
-                      context.read<AuthCubit>().switchActiveRole(
-                        UserRole.family,
-                      );
-                      Navigator.of(context).pushAndRemoveUntil(
-                        MaterialPageRoute(
-                          builder: (_) => const FamilyShellScreen(),
-                        ),
-                        (route) => false,
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 14),
+                  if (!AppConfig.isLiveBackendConfigured) ...[
+                    // Demo-only Switch to Family Mobile Portal (`فاطمة حسن`)
+                    _SettingsRow(
+                      title: l10n.switchToFamilyPortal,
+                      subtitle: l10n.roleFamily,
+                      icon: Icons.family_restroom_rounded,
+                      onTap: () {
+                        context.read<AuthCubit>().switchActiveRole(
+                          UserRole.family,
+                        );
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(
+                            builder: (_) => const FamilyShellScreen(),
+                          ),
+                          (route) => false,
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                  ] else
+                    const SizedBox(height: 4),
 
                   SizedBox(
                     height: 54,

@@ -11,7 +11,10 @@ import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/domain/entities/auth_session.dart';
+import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
+import '../../../family/presentation/cubit/family_cubits.dart';
 import '../../../way_home/presentation/cubit/way_home_cubit.dart';
 import '../../../way_home/presentation/screens/way_home_screen.dart';
 import '../../domain/entities/visit_plan_entity.dart';
@@ -19,17 +22,32 @@ import '../cubit/healthcare_cubits.dart';
 
 /// Next Visit (`زيارتي القادمة`) matching Figma v4 `223:989` with Google Maps preview.
 class NextVisitScreen extends StatelessWidget {
-  const NextVisitScreen({super.key});
+  const NextVisitScreen({super.key, this.visit});
+
+  final VisitPlanEntity? visit;
 
   @override
   Widget build(BuildContext context) {
     final c = context.rafiqColors;
     final l10n = context.l10n;
-    final visits = context.watch<VisitsCubit>().state;
-    final hospitals = context.watch<HospitalsCubit>().state;
-    final nextVisit = visits
-        .where((v) => v.status == VisitStatus.upcoming)
-        .firstOrNull;
+    final auth = context.watch<AuthCubit>().state;
+    final selectedFamilyElderId = context.select<SelectedElderCubit, String>(
+      (b) => b.state.selectedElderId,
+    );
+    final elderId = auth.role == UserRole.family
+        ? (selectedFamilyElderId.isNotEmpty
+              ? selectedFamilyElderId
+              : 'elder_nadia')
+        : (auth.userId.isNotEmpty ? auth.userId : 'elder_nadia');
+    final visits = context
+        .watch<VisitsCubit>()
+        .state
+        .where((v) => v.elderId == elderId)
+        .toList(growable: false);
+    final hospitals = context.watch<HospitalsCubit>().allSavedHospitals;
+    final nextVisit =
+        visit ??
+        visits.where((v) => v.status == VisitStatus.upcoming).firstOrNull;
 
     final matchedHospital = nextVisit == null
         ? null
@@ -38,7 +56,7 @@ class NextVisitScreen extends StatelessWidget {
               .firstOrNull;
     final hospitalPoint = matchedHospital != null
         ? GeoPoint(matchedHospital.latitude, matchedHospital.longitude)
-        : const GeoPoint(30.0912, 31.3245);
+        : GeoPoint.agamiHome;
 
     return RafiqMeshScaffold(
       body: Column(

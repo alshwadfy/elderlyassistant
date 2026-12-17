@@ -105,7 +105,7 @@ class AppLocalizations {
     'Create your Rafiq account in simple, clear steps.',
   );
   String get fullNameLabel => _pick('الاسم الكامل', 'Full Name');
-  String get fullNameHint => _pick('حسن إبراهيم', 'Hassan Ibrahim');
+  String get fullNameHint => _pick('الحجة نادية سعيد', 'Nadia Saeed');
   String get passwordPolicyHint => _pick(
     'استخدم ٨ أحرف على الأقل مع حروف وأرقام.',
     'Use at least 8 characters with letters and numbers.',
@@ -219,8 +219,8 @@ class AppLocalizations {
     'Only basic profile fields to create your account',
   );
   String get sharedNameItem => _pick(
-    'الاسم الكامل (مثال: حسن إبراهيم)',
-    'Full name (e.g. Hassan Ibrahim)',
+    'الاسم الكامل (مثال: الحجة نادية سعيد)',
+    'Full name (e.g. Nadia Saeed)',
   );
   String get sharedEmailItem =>
       _pick('البريد الإلكتروني المرتبط بحسابك', 'Your Google email address');
@@ -393,10 +393,10 @@ class AppLocalizations {
   String get saveReminderBtn => _pick('حفظ التذكير ✓', 'Save Reminder ✓');
 
   // ─── Hospitals & Next Visit ───
-  String get hospitalsTitle => _pick('المستشفيات القريبة', 'Nearby Hospitals');
+  String get hospitalsTitle => _pick('المستشفيات المسجّلة', 'Saved Hospitals');
   String get hospitalsSub => _pick(
-    'ابحث بالتخصص أو اختر من القائمة والخريطة',
-    'Search by specialty or choose on the map',
+    'المستشفيات الخاصة التي سجّلتها عائلتك · اتصال واتجاهات',
+    'Private hospitals saved by your family · Call & Directions',
   );
   String get hospitalSearchHint =>
       _pick('ابحث عن مستشفى أو تخصص…', 'Search hospital or specialty…');
@@ -856,6 +856,55 @@ class AppLocalizations {
   String get famSaveMedicalCardBtn =>
       _pick('حفظ البطاقة الطبية', 'Save Medical Card');
   String get famAccountSettingsTitle => familyAccountSettingsTitle;
+
+  // ─── Figma Final & Updated Docs (v5) ───
+  String get myRecordsTitle => _pick('سجلاتي', 'My Records');
+  String get parentRecordsTitle => _pick('سجلات الوالد', "Parent's Records");
+  String get tabMeds => _pick('الأدوية', 'Meds');
+  String get tabWater => _pick('الماء', 'Water');
+  String get tabMovement => _pick('الحركة', 'Movement');
+  String get tabAppointments => _pick('المواعيد', 'Appointments');
+  String get addWaterCupBtn => _pick('+ شربت كوب ماء', '+ Drank a Cup of Water');
+  String get addWalk5MinBtn =>
+      _pick('+ سجّلت 5 دقائق مشي', '+ Logged 5 Min Walk');
+  String get undoBtn => _pick('تراجع', 'Undo');
+  String waterRemainingLabel(int cups) =>
+      _pick('متبقي ${digits(cups)} أكواب', '${digits(cups)} cups left');
+  String walkRemainingLabel(int mins) =>
+      _pick('متبقي ${digits(mins)} دقيقة', '${digits(mins)} min left');
+  String get highContrastTogglePill => _pick('تباين عالٍ', 'High Contrast');
+  String get elderMedicalCardTitle => _pick('ملفي الطبي', 'My Medical Card');
+  String get readMedicalCardAloudBtn =>
+      _pick('اقرأ بياناتي الطبية بصوت واضح', 'Read My Medical Card Aloud');
+  String get stopReadingBtn => _pick('إيقاف القراءة', 'Stop Reading');
+  String get replayReadingBtn => _pick('إعادة القراءة', 'Replay');
+  String get scanMedBoxBtn =>
+      _pick('مسح علبة الدواء بالكاميرا', 'Scan Medicine Box');
+  String get scanMedBoxTitle => _pick('مسح علبة الدواء', 'Medicine Box Scanner');
+  String get supportReportTitle =>
+      _pick('الإبلاغ عن مشكلة للإدارة', 'Send Technical Support Report');
+  String get supportReportSubmitBtn =>
+      _pick('إرسال البلاغ للإدارة', 'Send Report to Admin');
+  String get symptomGuidanceTitle =>
+      _pick('إرشادات راحة منزلية آمنة', 'Safe Home Comfort Guidance');
+  String get nearestSavedHospitalCta =>
+      _pick('أقرب مستشفى محفوظ', 'Nearest Saved Hospital');
+  String get sosCancelledTitle =>
+      _pick('تم إلغاء الطوارئ بأمان', 'Emergency Cancelled Safely');
+  String get sosExhaustedTitle =>
+      _pick('لم يُجب أحد من العائلة', 'No Family Member Answered');
+  String get retryFamilyCallBtn =>
+      _pick('إعادة محاولة الاتصال بالعائلة', 'Retry Calling Family');
+  String get wayHomeArrivedTitle =>
+      _pick('الحمد لله على السلامة!', 'Arrived Safely Home!');
+  String get incomingMedAlarmTitle =>
+      _pick('حان موعد دوائك الآن', 'Time for Your Medicine');
+  String get snooze10MinBtn =>
+      _pick('ذكّرني بعد 10 دقائق (غفوة)', 'Snooze 10 Minutes');
+  String get revokeCaregiverTitle =>
+      _pick('إلغاء ربط مقدم رعاية', 'Revoke Caregiver Access');
+  String get setNewPasswordTitle =>
+      _pick('كلمة مرور جديدة', 'Set New Password');
 }
 
 class _AppLocalizationsDelegate

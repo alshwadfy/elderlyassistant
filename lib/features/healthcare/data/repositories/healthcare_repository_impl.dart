@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/error/app_failure.dart';
 import '../../../../core/network/rafiq_api_client.dart';
 import '../../../../core/realtime/socket_event_models.dart';
@@ -13,112 +14,156 @@ class HealthcareRepositoryImpl implements HealthcareRepository {
   HealthcareRepositoryImpl({
     RafiqApiClient? apiClient,
     SocketService? socketService,
+    bool? useDemoSeed,
   }) : _apiClient = apiClient ?? RafiqApiClient(),
-       _visits = List<VisitPlanEntity>.from(initialVisits) {
+       _useDemoSeed = useDemoSeed ?? !AppConfig.isLiveBackendConfigured,
+       _hospitals = (useDemoSeed ?? !AppConfig.isLiveBackendConfigured)
+           ? List<HospitalEntity>.from(initialHospitals)
+           : <HospitalEntity>[],
+       _visits = (useDemoSeed ?? !AppConfig.isLiveBackendConfigured)
+           ? List<VisitPlanEntity>.from(initialVisits)
+           : <VisitPlanEntity>[] {
     if (socketService != null) {
       _socketSub = socketService.visitPlanSyncedStream.listen((evt) {
         final incoming = VisitPlanEntity.fromJson(evt.payload);
         if (incoming.appointmentId.isEmpty) return;
-        final exists = _visits.any(
-          (v) => v.appointmentId == incoming.appointmentId,
-        );
-        if (exists) {
-          _publishVisits([
-            for (final v in _visits)
-              if (v.appointmentId == incoming.appointmentId) incoming else v,
-          ]);
-        } else {
-          _publishVisits([incoming, ..._visits]);
+        _applyRemoteVisitUpsert(incoming);
+      });
+      _hospitalsSocketSub = socketService.savedHospitalsSyncedStream.listen((
+        evt,
+      ) {
+        final deletedId =
+            (evt.payload['provider_id'] ??
+                    evt.payload['hospital_id'] ??
+                    evt.payload['id'] ??
+                    '')
+                .toString();
+        if (evt.action == 'deleted' && deletedId.isNotEmpty) {
+          _publishHospitals(
+            _hospitals.where((h) => h.providerId != deletedId).toList(),
+          );
+          return;
         }
+        final incoming = HospitalEntity.fromJson(evt.payload);
+        // In live mode, `saved_hospitals_synced` may carry only `{elder_id}`
+        // signaling the mobile app to refetch `GET /api/hospitals/saved`.
+        if (_apiClient.isLiveConfigured &&
+            (incoming.providerId.isEmpty || incoming.name.isEmpty) &&
+            evt.elderId.isNotEmpty) {
+          unawaited(hydrateHospitals(elderId: evt.elderId));
+          return;
+        }
+        if (incoming.providerId.isEmpty) return;
+        _applyRemoteHospitalUpsert(incoming);
       });
     }
   }
 
   final RafiqApiClient _apiClient;
+  final bool _useDemoSeed;
+  List<HospitalEntity> _hospitals;
   List<VisitPlanEntity> _visits;
   StreamSubscription<VisitPlanSyncedEvent>? _socketSub;
+  StreamSubscription<SavedHospitalsSyncedEvent>? _hospitalsSocketSub;
+  final StreamController<List<HospitalEntity>> _hospitalsController =
+      StreamController<List<HospitalEntity>>.broadcast(sync: true);
   final StreamController<List<VisitPlanEntity>> _visitsController =
       StreamController<List<VisitPlanEntity>>.broadcast(sync: true);
   final StreamController<String> _syncErrorController =
       StreamController<String>.broadcast(sync: true);
 
+  /// Private caregiver-saved hospitals for the linked elder (never public/admin).
+  /// Synced with `02_Rafiq_Single_Source_of_Truth.md` §5 (Al-Agami, Alexandria).
   static const List<HospitalEntity> initialHospitals = [
     HospitalEntity(
-      providerId: 'hosp_amal',
-      name: 'مستشفى الأمل',
-      type: 'العيادات الخارجية • عام والقلب',
-      address: '14 شارع الجلاء، مصر الجديدة، القاهرة',
-      distanceKm: 1.2,
-      estimatedMinutes: 5,
-      latitude: 30.0912,
-      longitude: 31.3245,
-      distanceLabelAr: '1.2 كم · 5 دقائق بالسيارة',
-      distanceLabelEn: '1.2 km · 5 min drive',
-      specialties: ['عيادة العيون', 'عيادة القلب', 'عيادة العظام', 'عام'],
-      phone: '+20 2 2415 1001',
+      providerId: 'hosp_agami',
+      elderId: 'elder_nadia',
+      addedByCaregiverName: 'فاطمة حسن',
+      name: 'مستشفى العجمي النموذجي',
+      type: 'الباطنة والسكري · طوارئ 24 ساعة',
+      address: 'طريق البيطاش الرئيسي، العجمي، الإسكندرية',
+      distanceKm: 1.1,
+      estimatedMinutes: 4,
+      latitude: 31.0982,
+      longitude: 29.7654,
+      distanceLabelAr: '1.1 كم · 4 دقائق بالسيارة',
+      distanceLabelEn: '1.1 km · 4 min drive',
+      specialties: ['الباطنة', 'السكري', 'عام', 'طوارئ 24 ساعة'],
+      phone: '+20 3 4370 001',
+      is24hEmergency: true,
     ),
     HospitalEntity(
-      providerId: 'hosp_reaya',
-      name: 'مستشفى الرعاية',
-      type: 'مركز متخصص • القلب والعظام',
-      address: '28 شارع الثورة، مصر الجديدة، القاهرة',
-      distanceKm: 2.4,
-      estimatedMinutes: 8,
-      latitude: 30.0825,
-      longitude: 31.3310,
-      distanceLabelAr: '2.4 كم · 8 دقائق بالسيارة',
-      distanceLabelEn: '2.4 km · 8 min drive',
-      specialties: ['عيادة القلب', 'عيادة العظام', 'عيادة الأسنان', 'عام'],
-      phone: '+20 2 2415 2002',
+      providerId: 'hosp_amal',
+      elderId: 'elder_nadia',
+      addedByCaregiverName: 'فاطمة حسن',
+      name: 'مستشفى الأمل التخصصي',
+      type: 'العيادات الخارجية · القلب والعظام',
+      address: 'هانوفيل، العجمي، الإسكندرية',
+      distanceKm: 2.3,
+      estimatedMinutes: 7,
+      latitude: 31.1025,
+      longitude: 29.7712,
+      distanceLabelAr: '2.3 كم · 7 دقائق بالسيارة',
+      distanceLabelEn: '2.3 km · 7 min drive',
+      specialties: ['عيادة العيون', 'عيادة القلب', 'عيادة العظام', 'عام'],
+      phone: '+20 3 4370 002',
     ),
     HospitalEntity(
       providerId: 'hosp_nour',
-      name: 'مستشفى النور',
-      type: 'مستشفى تخصصي • العظام والجلدية',
-      address: '5 ميدان الحجاز، مصر الجديدة، القاهرة',
-      distanceKm: 3.1,
-      estimatedMinutes: 12,
-      latitude: 30.0968,
-      longitude: 31.3150,
-      distanceLabelAr: '3.1 كم · 12 دقيقة بالسيارة',
-      distanceLabelEn: '3.1 km · 12 min drive',
-      specialties: ['عيادة العظام', 'عيادة الأسنان', 'عيادة الجلدية'],
-      phone: '+20 2 2415 3003',
+      elderId: 'elder_nadia',
+      addedByCaregiverName: 'فاطمة حسن',
+      name: 'مركز النور الطبي',
+      type: 'عيادة العيون · طوارئ 24 ساعة',
+      address: 'العجمي، الإسكندرية',
+      distanceKm: 3.4,
+      estimatedMinutes: 10,
+      latitude: 31.0918,
+      longitude: 29.7580,
+      distanceLabelAr: '3.4 كم · 10 دقائق بالسيارة',
+      distanceLabelEn: '3.4 km · 10 min drive',
+      specialties: [
+        'عيادة العيون',
+        'عيادة الأسنان',
+        'عيادة الجلدية',
+        'طوارئ 24 ساعة',
+      ],
+      phone: '+20 3 4370 003',
+      is24hEmergency: true,
     ),
   ];
 
   static final List<VisitPlanEntity> initialVisits = [
     VisitPlanEntity(
-      appointmentId: 'visit_amal_hassan',
-      elderId: 'elder_hassan',
-      elderName: 'حسن إبراهيم',
-      doctorId: 'hosp_amal',
-      doctorName: 'د. كريم نبيل',
-      doctorType: 'استشاري أمراض القلب',
-      hospitalName: 'مستشفى الأمل',
-      department: 'العيادات الخارجية',
+      appointmentId: 'visit_agami_nadia',
+      elderId: 'elder_nadia',
+      elderName: 'الحجة نادية سعيد',
+      doctorId: 'hosp_agami',
+      doctorName: 'د. كريم منصور',
+      doctorType: 'استشاري أمراض القلب والباطنة',
+      hospitalName: 'مستشفى العجمي النموذجي',
+      department: 'عيادة الباطنة والسكري',
       specialty: 'القلب',
       dateTime: DateTime(2026, 10, 29, 10, 0),
-      dateLabelAr: '29 أكتوبر 2026',
-      dateLabelEn: 'Oct 29, 2026',
+      dateLabelAr: 'الخميس 29 أكتوبر 2026',
+      dateLabelEn: 'Thu, Oct 29, 2026',
       timeLabelAr: '10:00 ص',
       timeLabelEn: '10:00 AM',
-      address: '14 شارع الجلاء، مصر الجديدة، القاهرة',
-      companionName: 'فاطمة أحمد',
+      address: 'طريق البيطاش الرئيسي، العجمي، الإسكندرية',
+      companionName: 'فاطمة',
       companionRelation: 'الابنة · المرافق المحدد',
       companionPhone: '+20 10 1234 5678',
       familyNote:
-          'أضافت العائلة زيارة حسن إبراهيم وحدّدت المرافق. إحضار نتائج تحليل السكر التراكمي.',
+          'أضافت فاطمة زيارة الحجة نادية سعيد وحدّدت المرافق. إحضار نتائج تحليل السكر التراكمي.',
       status: VisitStatus.upcoming,
     ),
     VisitPlanEntity(
       appointmentId: 'visit_reaya_kamal',
       elderId: 'elder_kamal',
       elderName: 'كمال فاروق',
-      doctorId: 'hosp_reaya',
+      doctorId: 'hosp_amal',
       doctorName: 'د. سلمى عبد العزيز',
       doctorType: 'باطنة ومتابعة دورية',
-      hospitalName: 'مستشفى الرعاية',
+      hospitalName: 'مستشفى الأمل التخصصي',
       department: 'العيادات التخصصية',
       specialty: 'عام',
       dateTime: DateTime(2026, 11, 2, 11, 30),
@@ -126,30 +171,30 @@ class HealthcareRepositoryImpl implements HealthcareRepository {
       dateLabelEn: 'Nov 2, 2026',
       timeLabelAr: '11:30 ص',
       timeLabelEn: '11:30 AM',
-      address: '28 شارع الثورة، مصر الجديدة، القاهرة',
+      address: 'هانوفيل، العجمي، الإسكندرية',
       companionName: 'طارق حسن',
       companionRelation: 'الابن · المرافق المحدد',
       companionPhone: '+20 11 9876 5432',
-      familyNote: 'زيارة متابعة دورية سُجّلت في بوابة العائلة.',
+      familyNote: 'زيارة متابعة دورية سُجّلت في تطبيق العائلة.',
       status: VisitStatus.upcoming,
     ),
     VisitPlanEntity(
       appointmentId: 'visit_reaya_past',
-      elderId: 'elder_hassan',
-      elderName: 'حسن إبراهيم',
-      doctorId: 'hosp_reaya',
-      doctorName: 'د. سلمى عبد العزيز',
-      doctorType: 'باطنة ومتابعة دورية',
-      hospitalName: 'مستشفى الرعاية',
+      elderId: 'elder_nadia',
+      elderName: 'الحجة نادية سعيد',
+      doctorId: 'hosp_amal',
+      doctorName: 'د. كريم منصور',
+      doctorType: 'متابعة الضغط والسكري',
+      hospitalName: 'مستشفى الأمل التخصصي',
       department: 'العيادات التخصصية',
       specialty: 'عام',
-      dateTime: DateTime(2026, 9, 18, 11, 30),
-      dateLabelAr: '18 سبتمبر 2026',
-      dateLabelEn: 'Sep 18, 2026',
-      timeLabelAr: '11:30 ص',
-      timeLabelEn: '11:30 AM',
-      address: '28 شارع الثورة، مصر الجديدة، القاهرة',
-      companionName: 'فاطمة أحمد',
+      dateTime: DateTime(2026, 10, 15, 10, 0),
+      dateLabelAr: 'الخميس 15 أكتوبر 2026',
+      dateLabelEn: 'Thu, Oct 15, 2026',
+      timeLabelAr: '10:00 ص',
+      timeLabelEn: '10:00 AM',
+      address: 'هانوفيل، العجمي، الإسكندرية',
+      companionName: 'فاطمة',
       companionRelation: 'الابنة · المرافق المحدد',
       companionPhone: '+20 10 1234 5678',
       familyNote:
@@ -159,19 +204,213 @@ class HealthcareRepositoryImpl implements HealthcareRepository {
   ];
 
   @override
-  List<HospitalEntity> get allHospitals => initialHospitals;
+  List<HospitalEntity> get allHospitals => List.unmodifiable(_hospitals);
+
+  @override
+  Stream<List<HospitalEntity>> watchHospitals() => _hospitalsController.stream;
+
+  void _publishHospitals(List<HospitalEntity> next) {
+    _hospitals = List<HospitalEntity>.unmodifiable(next);
+    if (!_hospitalsController.isClosed) {
+      _hospitalsController.add(_hospitals);
+    }
+  }
+
+  void _applyRemoteHospitalUpsert(HospitalEntity incoming) {
+    final exists = _hospitals.any((h) => h.providerId == incoming.providerId);
+    if (exists) {
+      _publishHospitals([
+        for (final h in _hospitals)
+          if (h.providerId == incoming.providerId) incoming else h,
+      ]);
+    } else {
+      _publishHospitals([incoming, ..._hospitals]);
+    }
+  }
+
+  void _applyRemoteVisitUpsert(VisitPlanEntity incoming) {
+    final exists = _visits.any(
+      (v) => v.appointmentId == incoming.appointmentId,
+    );
+    if (exists) {
+      _publishVisits([
+        for (final v in _visits)
+          if (v.appointmentId == incoming.appointmentId) incoming else v,
+      ]);
+    } else {
+      _publishVisits([incoming, ..._visits]);
+    }
+  }
+
+  void _emitSyncError(String message) {
+    if (!_syncErrorController.isClosed) {
+      _syncErrorController.add(message);
+    }
+  }
+
+  /// Hydrates private saved hospitals via `GET /api/hospitals/saved`.
+  Future<void> hydrateHospitals({
+    required String elderId,
+    double? lat,
+    double? lng,
+    String specialty = 'الكل',
+    String? query,
+  }) async {
+    if (!_apiClient.isLiveConfigured || elderId.isEmpty) return;
+    final res = await _apiClient.fetchSavedHospitals(
+      elderId: elderId,
+      lat: lat,
+      lng: lng,
+      specialty: specialty,
+      query: query,
+    );
+    res.fold(
+      onSuccess: (json) {
+        final rawList =
+            json['saved_hospitals'] ??
+            json['hospitals'] ??
+            json['items'] ??
+            json['data'] ??
+            const [];
+        if (rawList is List) {
+          final fetched = rawList
+              .whereType<Map>()
+              .map(
+                (m) => HospitalEntity.fromJson(
+                  m.map((k, v) => MapEntry(k.toString(), v)),
+                ),
+              )
+              .where((h) => h.providerId.isNotEmpty)
+              .toList(growable: false);
+          final others = _hospitals
+              .where((h) => h.elderId != elderId)
+              .toList();
+          _publishHospitals([...others, ...fetched]);
+        }
+      },
+      onFailure: (failure) => _emitSyncError(failure.message),
+    );
+  }
+
+  /// Hydrates visits via `GET /api/appointments?elder_id=` (`{upcoming, past}` or flat list).
+  Future<void> hydrateVisits({required String elderId}) async {
+    if (!_apiClient.isLiveConfigured || elderId.isEmpty) return;
+    final res = await _apiClient.fetchAppointments(elderId: elderId);
+    res.fold(
+      onSuccess: (json) {
+        final parsed = <VisitPlanEntity>[];
+        void appendList(dynamic raw, {VisitStatus? fallbackStatus}) {
+          if (raw is! List) return;
+          for (final item in raw.whereType<Map>()) {
+            final map = item.map((k, v) => MapEntry(k.toString(), v));
+            if (fallbackStatus != null && map['status'] == null) {
+              map['status'] = fallbackStatus.name;
+            }
+            final entity = VisitPlanEntity.fromJson(map);
+            if (entity.appointmentId.isNotEmpty) {
+              parsed.add(entity);
+            }
+          }
+        }
+
+        if (json.containsKey('upcoming') || json.containsKey('past')) {
+          appendList(json['upcoming'], fallbackStatus: VisitStatus.upcoming);
+          appendList(json['past'], fallbackStatus: VisitStatus.past);
+        } else {
+          appendList(json['appointments'] ?? json['items'] ?? json['data']);
+        }
+        final others = _visits.where((v) => v.elderId != elderId).toList();
+        _publishVisits([...others, ...parsed]);
+      },
+      onFailure: (failure) => _emitSyncError(failure.message),
+    );
+  }
+
+  void resetForLogout() {
+    _publishHospitals(
+      _useDemoSeed ? List<HospitalEntity>.from(initialHospitals) : const [],
+    );
+    _publishVisits(
+      _useDemoSeed ? List<VisitPlanEntity>.from(initialVisits) : const [],
+    );
+  }
+
+  @override
+  void addHospital(HospitalEntity hospital) {
+    final localId = hospital.providerId;
+    _publishHospitals([hospital, ..._hospitals]);
+    unawaited(
+      _apiClient.saveHospitalWithPayloadRemote(hospital.toJson()).then((res) {
+        res.fold(
+          onSuccess: (json) {
+            final obj = json['hospital'] is Map
+                ? (json['hospital'] as Map).map(
+                    (k, v) => MapEntry(k.toString(), v),
+                  )
+                : json;
+            final serverId =
+                (obj['hospital_id'] ?? obj['provider_id'] ?? obj['id'])
+                    ?.toString();
+            if (serverId != null &&
+                serverId.isNotEmpty &&
+                serverId != localId) {
+              _publishHospitals([
+                for (final h in _hospitals)
+                  if (h.providerId == localId)
+                    h.copyWith(providerId: serverId)
+                  else
+                    h,
+              ]);
+            }
+          },
+          onFailure: (failure) => _emitSyncError(failure.message),
+        );
+      }),
+    );
+  }
+
+  @override
+  void updateHospital(HospitalEntity updated) {
+    _publishHospitals([
+      for (final h in _hospitals)
+        if (h.providerId == updated.providerId) updated else h,
+    ]);
+    unawaited(
+      _apiClient
+          .updateHospitalRemote(updated.providerId, updated.toJson())
+          .then(_reportRemoteResult),
+    );
+  }
+
+  @override
+  void deleteHospital(String providerId) {
+    _publishHospitals(
+      _hospitals.where((h) => h.providerId != providerId).toList(),
+    );
+    unawaited(
+      _apiClient.deleteHospitalRemote(providerId).then(_reportRemoteResult),
+    );
+  }
 
   @override
   List<HospitalEntity> filterHospitals({
     String specialty = 'الكل',
     String query = '',
+    String? elderId,
+    bool only24hEmergency = false,
   }) {
     final normSpec = ArabicDigits.normalizeArabicSearch(specialty);
     final normQuery = ArabicDigits.normalizeArabicSearch(query);
     final isAll = normSpec.isEmpty || normSpec == 'الكل' || normSpec == 'all';
 
-    return initialHospitals
+    return _hospitals
         .where((hosp) {
+          if (elderId != null && elderId.isNotEmpty && hosp.elderId != elderId) {
+            return false;
+          }
+          if (only24hEmergency && !hosp.is24hEmergency) {
+            return false;
+          }
           final matchesSpecialty =
               isAll ||
               ArabicDigits.normalizeArabicSearch(
@@ -219,21 +458,45 @@ class HealthcareRepositoryImpl implements HealthcareRepository {
   void _reportRemoteResult(Result<bool> result) {
     result.fold(
       onSuccess: (_) {},
-      onFailure: (failure) {
-        if (!_syncErrorController.isClosed) {
-          _syncErrorController.add(failure.message);
-        }
-      },
+      onFailure: (failure) => _emitSyncError(failure.message),
     );
   }
 
   @override
   void addVisit(VisitPlanEntity visit) {
+    final localId = visit.appointmentId;
     _publishVisits([visit, ..._visits]);
     unawaited(
-      _apiClient
-          .createVisitPlanRemote(visit.toJson())
-          .then(_reportRemoteResult),
+      _apiClient.createVisitPlanWithPayloadRemote(visit.toJson()).then((res) {
+        res.fold(
+          onSuccess: (json) {
+            final obj = json['appointment'] is Map
+                ? (json['appointment'] as Map).map(
+                    (k, v) => MapEntry(k.toString(), v),
+                  )
+                : (json['visit'] is Map
+                      ? (json['visit'] as Map).map(
+                          (k, v) => MapEntry(k.toString(), v),
+                        )
+                      : json);
+            final serverId =
+                (obj['appointment_id'] ?? obj['visit_id'] ?? obj['id'])
+                    ?.toString();
+            if (serverId != null &&
+                serverId.isNotEmpty &&
+                serverId != localId) {
+              _publishVisits([
+                for (final v in _visits)
+                  if (v.appointmentId == localId)
+                    v.copyWith(appointmentId: serverId)
+                  else
+                    v,
+              ]);
+            }
+          },
+          onFailure: (failure) => _emitSyncError(failure.message),
+        );
+      }),
     );
   }
 
@@ -269,11 +532,16 @@ class HealthcareRepositoryImpl implements HealthcareRepository {
     _publishVisits(
       _visits.where((v) => v.appointmentId != appointmentId).toList(),
     );
+    unawaited(
+      _apiClient.cancelVisitPlanRemote(appointmentId).then(_reportRemoteResult),
+    );
   }
 
   @override
   void dispose() {
     _socketSub?.cancel();
+    _hospitalsSocketSub?.cancel();
+    _hospitalsController.close();
     _visitsController.close();
     _syncErrorController.close();
   }

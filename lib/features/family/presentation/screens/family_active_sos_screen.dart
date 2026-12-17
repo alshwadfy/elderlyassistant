@@ -9,7 +9,9 @@ import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../emergency/domain/entities/emergency_alert_record.dart';
 import '../../../emergency/presentation/bloc/emergency_bloc.dart';
+import '../cubit/family_cubits.dart';
 import 'family_portal_header.dart';
 import 'senior_medical_card_screen.dart';
 
@@ -29,6 +31,8 @@ class FamilyActiveSosScreen extends StatefulWidget {
 class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
   final TapThrottle _throttle = TapThrottle();
 
+  bool _didResolveLocally = false;
+
   @override
   Widget build(BuildContext context) {
     final c = context.rafiqColors;
@@ -38,14 +42,57 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
         alerts.where((a) => a.alertId == widget.alertId).firstOrNull ??
         alerts.firstOrNull;
 
-    const routePoints = <GeoPoint>[
+    final elderId = alert?.elderId ?? 'elder_nadia';
+    final linkedElder = context
+        .watch<LinkedEldersCubit>()
+        .state
+        .where((e) => e.elderId == elderId)
+        .firstOrNull;
+    final elderZone = context.watch<SafeZoneCubit>().zoneFor(elderId);
+    final medProfile = context.watch<SeniorMedicalCardCubit>().profileFor(
+      elderId,
+    );
+    final elderPoint = (alert?.lat != null && alert?.lng != null)
+        ? GeoPoint(alert!.lat!, alert.lng!)
+        : GeoPoint(elderZone.centerLat, elderZone.centerLng);
+    final elderPhone = (linkedElder?.phone.isNotEmpty ?? false)
+        ? linkedElder!.phone
+        : '0100 123 4567';
+    final firstAllergy = medProfile.effectiveAllergies.isNotEmpty
+        ? medProfile.effectiveAllergies.first.name
+        : (l10n.isArabic ? 'لا توجد حساسية مسجّلة' : 'No allergies listed');
+
+    final routePoints = <GeoPoint>[
       GeoPoint.caregiverApproachStart,
-      GeoPoint(30.0802, 31.3284),
-      GeoPoint(30.0850, 31.3248),
-      GeoPoint.heliopolisHome,
+      GeoPoint(
+        (GeoPoint.caregiverApproachStart.latitude + elderPoint.latitude) / 2,
+        (GeoPoint.caregiverApproachStart.longitude + elderPoint.longitude) / 2,
+      ),
+      elderPoint,
     ];
 
-    return RafiqMeshScaffold(
+    return BlocListener<FamilyAlertsCubit, List<EmergencyAlertRecord>>(
+      listener: (context, nextAlerts) {
+        if (_didResolveLocally) return;
+        final current = nextAlerts
+            .where((a) => a.alertId == widget.alertId)
+            .firstOrNull;
+        if (current != null &&
+            (current.status == AlertEscalationStatus.cancelled ||
+                current.status == AlertEscalationStatus.resolved)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.isArabic
+                    ? 'تم إنهاء تنبيه الطوارئ — ${current.elderName} بخير'
+                    : 'Emergency closed — ${current.elderName} is safe',
+              ),
+            ),
+          );
+          Navigator.of(context).maybePop();
+        }
+      },
+      child: RafiqMeshScaffold(
       body: Column(
         children: [
           FamilyPortalHeader(
@@ -75,8 +122,8 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                         Expanded(
                           child: Text(
                             l10n.isArabic
-                                ? 'يرى ${alert?.elderName ?? "حسن إبراهيم"} الآن رسالة طمأنة بأنك في الطريق إليه.'
-                                : '${alert?.elderName ?? "Hassan"} sees that you are on your way.',
+                                ? 'يرى ${alert?.elderName ?? "الحجة نادية سعيد"} الآن رسالة طمأنة بأنك في الطريق إليه.'
+                                : '${alert?.elderName ?? "Nadia"} sees that you are on your way.',
                             style: TextStyle(
                               fontSize: 14.5,
                               fontWeight: FontWeight.w800,
@@ -89,17 +136,15 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                   ),
                   const SizedBox(height: 14),
                   RafiqMapView(
-                    center: const GeoPoint(30.0825, 31.3275),
+                    center: elderPoint,
                     zoom: 14.2,
                     height: 230,
                     markers: [
                       RafiqMapMarker(
                         id: 'elder_sos_dest',
-                        point: GeoPoint.heliopolisHome,
-                        title: alert?.elderName ?? 'حسن إبراهيم',
-                        subtitle:
-                            alert?.address ??
-                            '14 شارع الجلاء، مصر الجديدة، القاهرة',
+                        point: elderPoint,
+                        title: alert?.elderName ?? 'الحجة نادية سعيد',
+                        subtitle: alert?.address ?? elderZone.homeAddress,
                         color: c.emergency,
                         isElder: true,
                       ),
@@ -125,8 +170,8 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                         ExternalLauncherService.of(
                           context,
                         ).openGoogleMapsDirections(
-                          destLat: GeoPoint.heliopolisHome.latitude,
-                          destLng: GeoPoint.heliopolisHome.longitude,
+                          destLat: elderPoint.latitude,
+                          destLng: elderPoint.longitude,
                           travelMode: 'driving',
                         );
                       },
@@ -165,10 +210,13 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                   const SizedBox(height: 14),
                   SafeTap(
                     borderRadius: BorderRadius.circular(20),
-                    onTap: () => SafeNavigator.push(
-                      context,
-                      const SeniorMedicalCardScreen(),
-                    ),
+                    onTap: () {
+                      context.read<SelectedElderCubit>().selectElder(elderId);
+                      SafeNavigator.push(
+                        context,
+                        const SeniorMedicalCardScreen(),
+                      );
+                    },
                     child: RafiqFrostedCard(
                       padding: const EdgeInsets.all(16),
                       borderRadius: 20,
@@ -201,8 +249,8 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                                 ),
                                 Text(
                                   l10n.isArabic
-                                      ? 'فصيلة الدم O+ · حساسية البنسلين · جاهزة للإسعاف'
-                                      : 'Blood O+ · Penicillin allergy · Paramedic ready',
+                                      ? 'فصيلة الدم ${medProfile.bloodType} · $firstAllergy · جاهزة للإسعاف'
+                                      : 'Blood ${medProfile.bloodType} · $firstAllergy · Paramedic ready',
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
@@ -230,13 +278,13 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                             onPressed: () {
                               ExternalLauncherService.of(
                                 context,
-                              ).dialPhone('01001234567');
+                              ).dialPhone(elderPhone);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
                                     l10n.callingMsg(
-                                      alert?.elderName ?? 'حسن إبراهيم',
-                                      '0100 123 4567',
+                                      alert?.elderName ?? 'الحجة نادية سعيد',
+                                      elderPhone,
                                     ),
                                   ),
                                 ),
@@ -285,6 +333,7 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
                     gradientColors: [c.success, const Color(0xFF059669)],
                     onPressed: () {
                       _throttle.run(() {
+                        _didResolveLocally = true;
                         VibrationService.of(context).confirm();
                         if (alert != null) {
                           context.read<FamilyAlertsCubit>().resolveAlert(
@@ -301,6 +350,7 @@ class _FamilyActiveSosScreenState extends State<FamilyActiveSosScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }

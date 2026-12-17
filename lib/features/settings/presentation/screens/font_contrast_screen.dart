@@ -5,6 +5,7 @@ import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
+import '../../../../core/widgets/safe_tap.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
 import '../cubit/app_settings_cubit.dart';
 
@@ -175,11 +176,8 @@ class FontContrastScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   RafiqEmergencyButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const EmergencyScreen(),
-                      ),
-                    ),
+                    onPressed: () =>
+                        SafeNavigator.push(context, const EmergencyScreen()),
                   ),
                 ],
               ),

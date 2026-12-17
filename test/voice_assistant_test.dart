@@ -44,15 +44,18 @@ void main() {
           isTrue,
         );
 
-        // 2. FIND_HOSPITAL with Ophthalmology (`عيون`) filters ONLY Al-Amal
+        // 2. FIND_HOSPITAL with Ophthalmology (`عيون`) filters Al-Amal & Al-Nour
         final idle2 = _waitForIdle(bloc);
         bloc.add(const VoiceCommandSubmitted('أقرب مستشفى للعيون؟'));
         await idle2;
         final lastDoctorsBubble = bloc.state.history.lastWhere(
           (b) => b.kind == ChatBubbleKind.doctors,
         );
-        expect(lastDoctorsBubble.doctors.length, equals(1));
-        expect(lastDoctorsBubble.doctors.first.name, equals('مستشفى الأمل'));
+        expect(lastDoctorsBubble.doctors.length, equals(2));
+        expect(
+          lastDoctorsBubble.doctors.first.name,
+          equals('مستشفى الأمل التخصصي'),
+        );
 
         // 3. CALL_FAMILY resolves requested contact (`طارق`) & emits dialPhone effect
         final idle3 = _waitForIdle(bloc);
@@ -81,9 +84,9 @@ void main() {
         final apptBubble = bloc.state.history.lastWhere(
           (b) => b.kind == ChatBubbleKind.appointmentInfo,
         );
-        expect(apptBubble.text, contains('مستشفى الأمل'));
-        expect(apptBubble.text, contains('د. كريم نبيل'));
-        expect(apptBubble.visitPlan?.companionName, equals('فاطمة أحمد'));
+        expect(apptBubble.text, contains('مستشفى العجمي النموذجي'));
+        expect(apptBubble.text, contains('د. كريم منصور'));
+        expect(apptBubble.visitPlan?.companionName, contains('فاطمة'));
 
         // 4. WAY_HOME & EMERGENCY emit navigation effects
         final idle4 = _waitForIdle(bloc);
@@ -158,7 +161,7 @@ void main() {
         );
 
         final beforePendingCount = medsCubit.state
-            .where((r) => r.elderId == 'elder_hassan' && r.isPending)
+            .where((r) => r.elderId == 'elder_nadia' && r.isPending)
             .length;
 
         // CHECK_REMINDERS reports upcoming reminders without marking any completed
@@ -168,7 +171,7 @@ void main() {
         expect(bloc.state.status, equals(VoiceAssistantStatus.idle));
         expect(
           medsCubit.state
-              .where((r) => r.elderId == 'elder_hassan' && r.isPending)
+              .where((r) => r.elderId == 'elder_nadia' && r.isPending)
               .length,
           equals(beforePendingCount),
         );
@@ -185,8 +188,8 @@ void main() {
         // Socket synchronization for remote caregiver reminder & visit plan
         socket.simulateIncomingEvent('reminder_synced', {
           'reminder_id': 'rem_socket_zinc',
-          'elder_id': 'elder_hassan',
-          'elder_name': 'حسن إبراهيم',
+          'elder_id': 'elder_nadia',
+          'elder_name': 'الحجة نادية سعيد',
           'type': 'medication',
           'title': 'زنك 25 ملغ',
           'scheduled_time': '2026-10-23T21:00:00.000',
@@ -197,11 +200,11 @@ void main() {
         });
         socket.simulateIncomingEvent('visit_plan_synced', {
           'appointment_id': 'visit_socket_eyes',
-          'elder_id': 'elder_hassan',
-          'elder_name': 'حسن إبراهيم',
+          'elder_id': 'elder_nadia',
+          'elder_name': 'الحجة نادية سعيد',
           'provider_id': 'hosp_amal',
           'doctor_name': 'د. منى شوقي',
-          'hospital_name': 'مستشفى الأمل',
+          'hospital_name': 'مستشفى الأمل التخصصي',
           'department': 'عيادة العيون',
           'specialty': 'العيون',
           'scheduled_at': '2026-11-10T10:30:00.000',
@@ -209,8 +212,8 @@ void main() {
           'date_label_en': 'Nov 10, 2026',
           'time_label_ar': '10:30 ص',
           'time_label_en': '10:30 AM',
-          'address': '14 شارع الجلاء، مصر الجديدة، القاهرة',
-          'companion_name': 'فاطمة أحمد',
+          'address': 'هانوفيل، العجمي، الإسكندرية',
+          'companion_name': 'فاطمة حسن',
           'companion_relation': 'الابنة · المرافق المحدد',
           'status': 'upcoming',
         });

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
@@ -131,6 +132,67 @@ class FamilyPortalCircleScreen extends StatelessWidget {
                                 ],
                               ),
                             ),
+                            IconButton(
+                              key: Key('edit_contact_${contacts[i].contactId}'),
+                              tooltip: l10n.editBtn,
+                              onPressed: () => SafeNavigator.push(
+                                context,
+                                AddEditContactScreen(
+                                  existingContact: contacts[i],
+                                ),
+                              ),
+                              icon: Icon(
+                                Icons.edit_outlined,
+                                size: 20,
+                                color: c.primary,
+                              ),
+                            ),
+                            IconButton(
+                              key: Key(
+                                'delete_contact_${contacts[i].contactId}',
+                              ),
+                              tooltip: l10n.deleteBtn,
+                              onPressed: () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: Text(
+                                      l10n.isArabic
+                                          ? 'حذف جهة الاتصال؟'
+                                          : 'Delete contact?',
+                                    ),
+                                    content: Text(
+                                      l10n.isArabic
+                                          ? 'هل تريد حذف "${contacts[i].name}" من سلسلة الطوارئ؟'
+                                          : 'Remove "${contacts[i].name}" from the SOS escalation chain?',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(ctx).pop(false),
+                                        child: Text(l10n.cancel),
+                                      ),
+                                      ElevatedButton(
+                                        onPressed: () =>
+                                            Navigator.of(ctx).pop(true),
+                                        child: Text(l10n.deleteBtn),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed == true && context.mounted) {
+                                  VibrationService.of(context).confirm();
+                                  contactsCubit.deleteContact(
+                                    contacts[i].contactId,
+                                  );
+                                }
+                              },
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                size: 20,
+                                color: c.emergency,
+                              ),
+                            ),
                             if (i > 0)
                               IconButton(
                                 tooltip: l10n.isArabic
@@ -216,8 +278,8 @@ class FamilyPortalCircleScreen extends StatelessWidget {
                             },
                             title: Text(
                               l10n.isArabic
-                                  ? 'مشاركة الموقع الآمن وقت الحاجة'
-                                  : 'Share safe-zone location when needed',
+                                  ? 'مشاركة موقع المنزل والطوارئ وقت الحاجة'
+                                  : 'Share home & emergency location when needed',
                               style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w700,
@@ -263,23 +325,25 @@ class FamilyPortalCircleScreen extends StatelessWidget {
                       const FamilyAccountSettingsScreen(),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  RafiqGradientButton(
-                    label: l10n.switchToElderMode,
-                    icon: Icons.switch_account_rounded,
-                    onPressed: () {
-                      VibrationService.of(context).confirm();
-                      context.read<AuthCubit>().switchActiveRole(
-                        UserRole.elder,
-                      );
-                      Navigator.of(context).pushAndRemoveUntil(
-                        MaterialPageRoute(
-                          builder: (_) => const ElderShellScreen(),
-                        ),
-                        (route) => false,
-                      );
-                    },
-                  ),
+                  if (!AppConfig.isLiveBackendConfigured) ...[
+                    const SizedBox(height: 14),
+                    RafiqGradientButton(
+                      label: l10n.switchToElderMode,
+                      icon: Icons.switch_account_rounded,
+                      onPressed: () {
+                        VibrationService.of(context).confirm();
+                        context.read<AuthCubit>().switchActiveRole(
+                          UserRole.elder,
+                        );
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(
+                            builder: (_) => const ElderShellScreen(),
+                          ),
+                          (route) => false,
+                        );
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
                     onPressed: () async {

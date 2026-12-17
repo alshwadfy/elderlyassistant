@@ -57,9 +57,19 @@ class _EmptyMedicationRepo implements MedicationRepository {
   }) {}
   @override
   void updateReminder(ReminderEntity updated) {}
+  @override
+  void snoozeReminder(String id, {int minutes = 10}) {}
 }
 
 class _EmptyHealthcareRepo implements HealthcareRepository {
+  @override
+  void addHospital(HospitalEntity hospital) {}
+  @override
+  void updateHospital(HospitalEntity updated) {}
+  @override
+  void deleteHospital(String providerId) {}
+  @override
+  Stream<List<HospitalEntity>> watchHospitals() => const Stream.empty();
   @override
   void addVisit(VisitPlanEntity visit) {}
   @override
@@ -78,6 +88,8 @@ class _EmptyHealthcareRepo implements HealthcareRepository {
   List<HospitalEntity> filterHospitals({
     String specialty = 'الكل',
     String query = '',
+    String? elderId,
+    bool only24hEmergency = false,
   }) => const [];
   @override
   Stream<List<VisitPlanEntity>> watchVisits() => const Stream.empty();
@@ -122,7 +134,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('يرجى إدخال رقم الهاتف'), findsOneWidget);
 
-      await tester.pump(const Duration(milliseconds: 550));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 520)),
+      );
+      await tester.pump();
 
       // Fill demo phone & password and log in
       await tester.ensureVisible(find.text('تعبئة بيانات التجربة السريعة'));
@@ -134,7 +149,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ElderShellScreen), findsOneWidget);
-      expect(find.textContaining('حسن'), findsWidgets);
+      expect(find.textContaining('نادية'), findsWidgets);
       expect(find.byType(RafiqElderBottomNav), findsOneWidget);
     },
   );
@@ -206,7 +221,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('أهلاً يا فاطمة أحمد'), findsOneWidget);
+      expect(find.text('أهلاً يا فاطمة حسن'), findsOneWidget);
       expect(find.text('التنبيهات'), findsOneWidget);
 
       // Tap Bento Medications card to switch to Tab 1 (`FamilyRemindersScreen`)
@@ -266,6 +281,7 @@ void main() {
     await tester.ensureVisible(find.text('أنا بخير الآن. إلغاء'));
     await tester.tap(find.text('أنا بخير الآن. إلغاء'));
     await tester.pumpAndSettle();
+    expect(find.text('تم إلغاء الطوارئ بأمان'), findsWidgets);
   });
 
   testWidgets('Core design tokens, ErrorView & AccessibleButton contract', (

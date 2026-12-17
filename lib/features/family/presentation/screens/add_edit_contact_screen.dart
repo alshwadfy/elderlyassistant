@@ -8,8 +8,11 @@ import '../../../../core/utils/validators.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/domain/entities/auth_session.dart';
+import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../domain/entities/emergency_contact_entity.dart';
 import '../cubit/family_cubits.dart';
+import 'family_portal_header.dart';
 
 class AddEditContactScreen extends StatefulWidget {
   const AddEditContactScreen({super.key, this.existingContact});
@@ -106,16 +109,26 @@ class _AddEditContactScreenState extends State<AddEditContactScreen> {
     final c = context.rafiqColors;
     final l10n = context.l10n;
     final isEditing = widget.existingContact != null;
+    final isFamilyRole = context.select<AuthCubit, bool>(
+      (b) => b.state.role == UserRole.family,
+    );
 
     return RafiqMeshScaffold(
       body: Column(
         children: [
-          RafiqSkyHeader(
-            title: isEditing ? l10n.editBtn : l10n.addContactBtn,
-            subtitle: l10n.elderFamilySub,
-            onBack: () => Navigator.of(context).maybePop(),
-            backLabel: l10n.back,
-          ),
+          if (isFamilyRole)
+            FamilyPortalHeader(
+              title: isEditing ? l10n.editBtn : l10n.addContactBtn,
+              subtitle: l10n.elderFamilySub,
+              onBack: () => Navigator.of(context).maybePop(),
+            )
+          else
+            RafiqSkyHeader(
+              title: isEditing ? l10n.editBtn : l10n.addContactBtn,
+              subtitle: l10n.elderFamilySub,
+              onBack: () => Navigator.of(context).maybePop(),
+              backLabel: l10n.back,
+            ),
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),

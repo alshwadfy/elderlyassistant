@@ -5,10 +5,12 @@ import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/utils/date_formatters.dart';
+import '../../../../core/widgets/platform_broadcast_banner.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/domain/entities/auth_session.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../check_in/presentation/screens/daily_check_in_screen.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
@@ -19,6 +21,7 @@ import '../../../medications/domain/entities/reminder_entity.dart';
 import '../../../medications/presentation/cubit/medications_cubit.dart';
 import '../../../medications/presentation/screens/medications_screen.dart';
 import '../../../settings/presentation/cubit/app_settings_cubit.dart';
+import '../../../settings/presentation/screens/elder_medical_card_screen.dart';
 import '../../../way_home/presentation/cubit/way_home_cubit.dart';
 import '../../../way_home/presentation/screens/way_home_screen.dart';
 
@@ -43,13 +46,13 @@ class ElderHomeScreen extends StatelessWidget {
     final allReminders = context.watch<MedicationsCubit>().state;
     final medsCubit = context.read<MedicationsCubit>();
 
-    final elderId = auth.userId.startsWith('elder_')
+    final elderId = (auth.role == UserRole.elder && auth.userId.isNotEmpty)
         ? auth.userId
-        : 'elder_hassan';
-    final elderName = auth.userId.startsWith('elder_')
+        : 'elder_nadia';
+    final elderName = (auth.role == UserRole.elder && auth.userName.isNotEmpty)
         ? auth.userName
-        : 'حسن إبراهيم';
-    final firstName = elderName.trim().split(RegExp(r'\s+')).first;
+        : 'الحجة نادية سعيد';
+    final firstName = auth.firstName;
 
     final elderReminders = allReminders
         .where((r) => r.elderId == elderId)
@@ -63,8 +66,12 @@ class ElderHomeScreen extends StatelessWidget {
         elderReminders.firstOrNull;
 
     final dateSubtitle = DateFormatters.formatFullDate(
-      DateTime(2026, 10, 23),
+      DateTime.now(),
       isArabic: l10n.isArabic,
+    );
+
+    final highContrast = context.select<AppSettingsCubit, bool>(
+      (cubit) => cubit.state.highContrast,
     );
 
     return RafiqMeshScaffold(
@@ -81,6 +88,59 @@ class ElderHomeScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const PlatformBroadcastBanner(isFamilyRole: false),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SafeTap(
+                        key: const Key('elder_high_contrast_toggle'),
+                        minHeight: 48,
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          VibrationService.of(context).tap();
+                          context.read<AppSettingsCubit>().setHighContrast(
+                            !highContrast,
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: highContrast ? c.primary : c.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: highContrast ? c.primary : c.cardBorder,
+                              width: c.borderWidth,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.contrast_rounded,
+                                size: 18,
+                                color: highContrast ? Colors.white : c.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                l10n.highContrastTogglePill,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: highContrast
+                                      ? Colors.white
+                                      : c.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   _HeroMedicineCard(
                     reminder: heroMed,
                     onToggle: heroMed == null
@@ -102,7 +162,7 @@ class ElderHomeScreen extends StatelessWidget {
                           icon: Icons.medication_outlined,
                           iconBg: const Color(0xFFE0ECFF),
                           iconFg: c.primary,
-                          label: l10n.myMedsBtn,
+                          label: l10n.myRecordsTitle,
                           onTap: () => SafeNavigator.push(
                             context,
                             const MedicationsScreen(),
@@ -134,7 +194,9 @@ class ElderHomeScreen extends StatelessWidget {
                           iconFg: const Color(0xFFB45309),
                           label: l10n.wayHomeBtn,
                           onTap: () {
-                            context.read<WayHomeCubit>().setDestination();
+                            context.read<WayHomeCubit>().resetToHome(
+                              homeAddress: auth.homeAddress,
+                            );
                             SafeNavigator.push(context, const WayHomeScreen());
                           },
                         ),
@@ -153,13 +215,13 @@ class ElderHomeScreen extends StatelessWidget {
                                 ),
                               )
                             : _GridActionCard(
-                                icon: Icons.groups_outlined,
+                                icon: Icons.medical_information_outlined,
                                 iconBg: const Color(0xFFE0ECFF),
                                 iconFg: c.primary,
-                                label: l10n.myFamilyBtn,
+                                label: l10n.elderMedicalCardTitle,
                                 onTap: () => SafeNavigator.push(
                                   context,
-                                  const ElderFamilyScreen(),
+                                  const ElderMedicalCardScreen(),
                                 ),
                               ),
                       ),
@@ -253,6 +315,11 @@ class ElderHomeScreen extends StatelessWidget {
                           for (var i = 0; i < elderReminders.length; i++) ...[
                             _ScheduleRowCard(
                               reminder: elderReminders[i],
+                              isDueNow:
+                                  heroMed != null &&
+                                  elderReminders[i].reminderId ==
+                                      heroMed.reminderId &&
+                                  elderReminders[i].isPending,
                               onTap: () {
                                 VibrationService.of(context).confirm();
                                 medsCubit.toggleStatus(
@@ -557,10 +624,15 @@ class _CompactShortcutTile extends StatelessWidget {
 }
 
 class _ScheduleRowCard extends StatelessWidget {
-  const _ScheduleRowCard({required this.reminder, required this.onTap});
+  const _ScheduleRowCard({
+    required this.reminder,
+    required this.onTap,
+    this.isDueNow = false,
+  });
 
   final ReminderEntity reminder;
   final VoidCallback onTap;
+  final bool isDueNow;
 
   @override
   Widget build(BuildContext context) {
@@ -593,9 +665,7 @@ class _ScheduleRowCard extends StatelessWidget {
       ReminderStatus.pending => (
         c.primaryContainer,
         c.primary,
-        reminder.reminderId == 'rem_metformin_noon'
-            ? l10n.statusDueNow
-            : l10n.statusPending,
+        isDueNow ? l10n.statusDueNow : l10n.statusPending,
       ),
     };
 

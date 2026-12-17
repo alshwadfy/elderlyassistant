@@ -4,6 +4,10 @@ import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/error/app_failure.dart';
+import '../../../../core/network/rafiq_api_client.dart';
+import '../../../../core/realtime/socket_event_models.dart';
+import '../../../../core/services/location_service.dart';
 import '../../../family/data/repositories/family_repository_impl.dart';
 import '../../../family/domain/entities/emergency_contact_entity.dart';
 import '../../../family/domain/repositories/family_repository.dart';
@@ -22,17 +26,30 @@ sealed class EmergencyEvent extends Equatable {
 
 class EmergencySessionStarted extends EmergencyEvent {
   const EmergencySessionStarted({
-    this.elderId = 'elder_hassan',
-    this.elderName = 'حسن إبراهيم',
-    this.address = '14 شارع الجلاء، مصر الجديدة، القاهرة',
+    this.elderId = 'elder_nadia',
+    this.elderName = 'الحجة نادية سعيد',
+    this.address = 'العجمي (البيطاش)، الإسكندرية',
+    this.source = 'button',
+    this.aiEvent,
+    this.locationConsentEnabled = true,
   });
 
   final String elderId;
   final String elderName;
   final String address;
+  final String source;
+  final Map<String, dynamic>? aiEvent;
+  final bool locationConsentEnabled;
 
   @override
-  List<Object?> get props => [elderId, elderName, address];
+  List<Object?> get props => [
+    elderId,
+    elderName,
+    address,
+    source,
+    aiEvent,
+    locationConsentEnabled,
+  ];
 }
 
 class _EmergencyCountdownTicked extends EmergencyEvent {
@@ -49,6 +66,10 @@ class EmergencyDispatchedImmediately extends EmergencyEvent {
 
 class EmergencyEscalatedToNextContact extends EmergencyEvent {
   const EmergencyEscalatedToNextContact();
+}
+
+class EmergencyEscalationRestarted extends EmergencyEvent {
+  const EmergencyEscalationRestarted();
 }
 
 class EmergencyContactConnected extends EmergencyEvent {
@@ -84,15 +105,26 @@ class _EmergencyAlertsSynced extends EmergencyEvent {
   List<Object?> get props => [alerts];
 }
 
+class _EmergencyLifecycleReceived extends EmergencyEvent {
+  const _EmergencyLifecycleReceived(this.lifecycle);
+  final EmergencyLifecycleEvent lifecycle;
+
+  @override
+  List<Object?> get props => [lifecycle];
+}
+
 class EmergencyState extends Equatable {
   const EmergencyState({
-    this.countdownSeconds = 15,
+    this.countdownSeconds = defaultCancelCountdownSeconds,
     this.isDispatched = false,
     this.isCancelled = false,
+    this.wasDispatchedBeforeCancel = false,
     this.eventId,
-    this.elderId = 'elder_hassan',
-    this.elderName = 'حسن إبراهيم',
-    this.sharedAddress = '14 شارع الجلاء، مصر الجديدة، القاهرة',
+    this.elderId = 'elder_nadia',
+    this.elderName = 'الحجة نادية سعيد',
+    this.sharedAddress = 'العجمي (البيطاش)، الإسكندرية',
+    this.source = 'button',
+    this.aiEvent,
     this.activePriorityIndex = 0,
     this.allContactsExhausted = false,
     this.connectedContactName,
@@ -100,13 +132,20 @@ class EmergencyState extends Equatable {
     this.errorMessage,
   });
 
+  /// Locked decision #2: 15-second Elder cancel countdown window (while backend
+  /// BullMQ escalation between priority contacts is 12 seconds).
+  static const int defaultCancelCountdownSeconds = 15;
+
   final int countdownSeconds;
   final bool isDispatched;
   final bool isCancelled;
+  final bool wasDispatchedBeforeCancel;
   final String? eventId;
   final String elderId;
   final String elderName;
   final String sharedAddress;
+  final String source;
+  final Map<String, dynamic>? aiEvent;
   final int activePriorityIndex;
   final bool allContactsExhausted;
   final String? connectedContactName;
@@ -138,11 +177,15 @@ class EmergencyState extends Equatable {
     int? countdownSeconds,
     bool? isDispatched,
     bool? isCancelled,
+    bool? wasDispatchedBeforeCancel,
     String? eventId,
     bool clearEventId = false,
     String? elderId,
     String? elderName,
     String? sharedAddress,
+    String? source,
+    Map<String, dynamic>? aiEvent,
+    bool clearAiEvent = false,
     int? activePriorityIndex,
     bool? allContactsExhausted,
     String? connectedContactName,
@@ -155,10 +198,14 @@ class EmergencyState extends Equatable {
       countdownSeconds: countdownSeconds ?? this.countdownSeconds,
       isDispatched: isDispatched ?? this.isDispatched,
       isCancelled: isCancelled ?? this.isCancelled,
+      wasDispatchedBeforeCancel:
+          wasDispatchedBeforeCancel ?? this.wasDispatchedBeforeCancel,
       eventId: clearEventId ? null : (eventId ?? this.eventId),
       elderId: elderId ?? this.elderId,
       elderName: elderName ?? this.elderName,
       sharedAddress: sharedAddress ?? this.sharedAddress,
+      source: source ?? this.source,
+      aiEvent: clearAiEvent ? null : (aiEvent ?? this.aiEvent),
       activePriorityIndex: activePriorityIndex ?? this.activePriorityIndex,
       allContactsExhausted: allContactsExhausted ?? this.allContactsExhausted,
       connectedContactName: clearConnectedContact
@@ -174,10 +221,13 @@ class EmergencyState extends Equatable {
     countdownSeconds,
     isDispatched,
     isCancelled,
+    wasDispatchedBeforeCancel,
     eventId,
     elderId,
     elderName,
     sharedAddress,
+    source,
+    aiEvent,
     activePriorityIndex,
     allContactsExhausted,
     connectedContactName,
@@ -187,22 +237,18 @@ class EmergencyState extends Equatable {
 }
 
 /// Race-condition-free Event-Driven SOS State Machine (`Bloc`) for Sequence Diagram 3.
-///
-/// Key safety guarantees:
-/// 1. Starts escalation at Priority #1 (`activePriorityIndex == 0`), filtered by
-///    `isEmergencyContact == true`.
-/// 2. Tracks a monotonic `_sessionToken`: if Elder cancels while `triggerEmergency`
-///    HTTP is in flight, the late `eventId` is immediately cancelled on the server.
-/// 3. Watches `EmergencyRepository.watchAlerts()` so caregiver acknowledgement from
-///    Family Portal updates Elder's "Help Is Coming" screen live.
 class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
   EmergencyBloc({
     EmergencyRepository? repository,
     FamilyRepository? familyRepository,
+    LocationService? locationService,
+    RafiqApiClient? apiClient,
   }) : _repository = repository ?? EmergencyRepositoryImpl(),
        _ownsRepository = repository == null,
        _familyRepository = familyRepository ?? FamilyRepositoryImpl(),
        _ownsFamilyRepository = familyRepository == null,
+       _locationService = locationService,
+       _apiClient = apiClient,
        super(
          EmergencyState(
            emergencyContacts: _filterEmergencyContacts(
@@ -217,10 +263,15 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
       transformer: droppable(),
     );
     on<EmergencyEscalatedToNextContact>(_onEscalated);
+    on<EmergencyEscalationRestarted>(
+      _onEscalationRestarted,
+      transformer: droppable(),
+    );
     on<EmergencyContactConnected>(_onContactConnected);
     on<EmergencyCancelled>(_onCancelled);
     on<_EmergencyContactsUpdated>(_onContactsUpdated);
     on<_EmergencyAlertsSynced>(_onAlertsSynced);
+    on<_EmergencyLifecycleReceived>(_onLifecycleReceived);
 
     _contactsSub = _familyRepository.watchContacts().listen((contacts) {
       if (!isClosed) add(_EmergencyContactsUpdated(contacts));
@@ -228,16 +279,26 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
     _alertsSub = _repository.watchAlerts().listen((alerts) {
       if (!isClosed) add(_EmergencyAlertsSynced(alerts));
     });
+    final repo = _repository;
+    if (repo is EmergencyRepositoryImpl) {
+      _lifecycleSub = repo.watchLifecycleEvents().listen((evt) {
+        if (!isClosed) add(_EmergencyLifecycleReceived(evt));
+      });
+    }
   }
 
   final EmergencyRepository _repository;
   final bool _ownsRepository;
   final FamilyRepository _familyRepository;
   final bool _ownsFamilyRepository;
+  final LocationService? _locationService;
+  final RafiqApiClient? _apiClient;
   StreamSubscription<List<EmergencyContactEntity>>? _contactsSub;
   StreamSubscription<List<EmergencyAlertRecord>>? _alertsSub;
+  StreamSubscription<EmergencyLifecycleEvent>? _lifecycleSub;
   Timer? _countdownTimer;
   int _sessionToken = 0;
+  bool _locationConsentEnabled = true;
 
   static List<EmergencyContactEntity> _filterEmergencyContacts(
     List<EmergencyContactEntity> all,
@@ -254,20 +315,73 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
     });
   }
 
+  Future<GeoPoint> _resolveSosCoordinates() async {
+    final fallbackZone = _familyRepository.getSafeZone(state.elderId);
+    final fallback = GeoPoint(fallbackZone.centerLat, fallbackZone.centerLng);
+    final loc = _locationService;
+    if (loc == null) return fallback;
+    try {
+      return await loc.getCurrentOrFallback(
+        fallback: fallback,
+        locationConsentEnabled: _locationConsentEnabled,
+      );
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  Future<Result<String>> _triggerOnRepository(GeoPoint coords) {
+    final api = _apiClient;
+    if (api != null && api.isLiveConfigured) {
+      unawaited(
+        api.logForegroundLocation(
+          elderId: state.elderId,
+          lat: coords.latitude,
+          lng: coords.longitude,
+          purpose: 'sos',
+          address: state.sharedAddress,
+        ),
+      );
+    }
+    final repo = _repository;
+    if (repo is EmergencyRepositoryImpl) {
+      return repo.triggerEmergencyWithSource(
+        elderId: state.elderId,
+        elderName: state.elderName,
+        lat: coords.latitude,
+        lng: coords.longitude,
+        address: state.sharedAddress,
+        source: state.source,
+        aiEvent: state.aiEvent,
+      );
+    }
+    return repo.triggerEmergency(
+      elderId: state.elderId,
+      elderName: state.elderName,
+      lat: coords.latitude,
+      lng: coords.longitude,
+      address: state.sharedAddress,
+    );
+  }
+
   void _onSessionStarted(
     EmergencySessionStarted event,
     Emitter<EmergencyState> emit,
   ) {
     _sessionToken++;
     final token = _sessionToken;
+    _locationConsentEnabled = event.locationConsentEnabled;
     emit(
       EmergencyState(
-        countdownSeconds: 15,
+        countdownSeconds: EmergencyState.defaultCancelCountdownSeconds,
         isDispatched: false,
         isCancelled: false,
+        wasDispatchedBeforeCancel: false,
         elderId: event.elderId,
         elderName: event.elderName,
         sharedAddress: event.address,
+        source: event.source,
+        aiEvent: event.aiEvent,
         activePriorityIndex: 0,
         allContactsExhausted: false,
         emergencyContacts: _filterEmergencyContacts(
@@ -315,13 +429,10 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
       ),
     );
 
-    final result = await _repository.triggerEmergency(
-      elderId: state.elderId,
-      elderName: state.elderName,
-      lat: 30.0886,
-      lng: 31.3219,
-      address: state.sharedAddress,
-    );
+    final coords = await _resolveSosCoordinates();
+    if (dispatchToken != _sessionToken || state.isCancelled) return;
+
+    final result = await _triggerOnRepository(coords);
 
     await result.fold(
       onSuccess: (eventId) async {
@@ -363,6 +474,40 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
     );
   }
 
+  void _onLifecycleReceived(
+    _EmergencyLifecycleReceived event,
+    Emitter<EmergencyState> emit,
+  ) {
+    final evt = event.lifecycle;
+    if (!state.isDispatched) return;
+    if (state.eventId != null &&
+        evt.eventId.isNotEmpty &&
+        state.eventId != evt.eventId) {
+      return;
+    }
+    if (evt.kind == EmergencyLifecycleKind.escalated && !state.hasResponder) {
+      final total = state.emergencyContacts.length;
+      if (total <= 0) return;
+      final targetIdx = evt.toPriority != null
+          ? (evt.toPriority! - 1).clamp(0, total - 1)
+          : (state.activePriorityIndex + 1).clamp(0, total - 1);
+      emit(
+        state.copyWith(
+          activePriorityIndex: targetIdx,
+          allContactsExhausted: false,
+        ),
+      );
+    } else if (evt.kind == EmergencyLifecycleKind.allContactsExhausted &&
+        !state.hasResponder) {
+      emit(
+        state.copyWith(
+          allContactsExhausted: true,
+          activePriorityIndex: state.emergencyContacts.length,
+        ),
+      );
+    }
+  }
+
   void _onContactConnected(
     EmergencyContactConnected event,
     Emitter<EmergencyState> emit,
@@ -382,6 +527,43 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
     }
   }
 
+  Future<void> _onEscalationRestarted(
+    EmergencyEscalationRestarted event,
+    Emitter<EmergencyState> emit,
+  ) async {
+    _sessionToken++;
+    final dispatchToken = _sessionToken;
+    emit(
+      state.copyWith(
+        countdownSeconds: 0,
+        isDispatched: true,
+        isCancelled: false,
+        activePriorityIndex: 0,
+        allContactsExhausted: state.emergencyContacts.isEmpty,
+        clearConnectedContact: true,
+        clearError: true,
+      ),
+    );
+    final coords = await _resolveSosCoordinates();
+    if (dispatchToken != _sessionToken || state.isCancelled) return;
+
+    final result = await _triggerOnRepository(coords);
+    await result.fold(
+      onSuccess: (eventId) async {
+        if (dispatchToken != _sessionToken || state.isCancelled) {
+          await _repository.cancelEmergency(eventId: eventId);
+          return;
+        }
+        if (!isClosed) emit(state.copyWith(eventId: eventId, clearError: true));
+      },
+      onFailure: (failure) async {
+        if (!isClosed && dispatchToken == _sessionToken && !state.isCancelled) {
+          emit(state.copyWith(errorMessage: failure.message));
+        }
+      },
+    );
+  }
+
   Future<void> _onCancelled(
     EmergencyCancelled event,
     Emitter<EmergencyState> emit,
@@ -389,11 +571,13 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
     _sessionToken++;
     _countdownTimer?.cancel();
     final currentEventId = state.eventId;
+    final wasDispatched = state.isDispatched;
     emit(
       state.copyWith(
         isCancelled: true,
         isDispatched: false,
-        countdownSeconds: 15,
+        wasDispatchedBeforeCancel: wasDispatched,
+        countdownSeconds: EmergencyState.defaultCancelCountdownSeconds,
         activePriorityIndex: 0,
         allContactsExhausted: false,
         clearEventId: true,
@@ -453,6 +637,7 @@ class EmergencyBloc extends Bloc<EmergencyEvent, EmergencyState> {
     _countdownTimer?.cancel();
     await _contactsSub?.cancel();
     await _alertsSub?.cancel();
+    await _lifecycleSub?.cancel();
     if (_ownsRepository) _repository.dispose();
     if (_ownsFamilyRepository) _familyRepository.dispose();
     return super.close();
@@ -479,11 +664,23 @@ class FamilyAlertsCubit extends Cubit<List<EmergencyAlertRecord>> {
   final bool _ownsRepository;
   StreamSubscription<List<EmergencyAlertRecord>>? _sub;
 
-  void acknowledgeAlert(String alertId, String caregiverName) {
-    _repository.acknowledgeAlert(
-      alertId: alertId,
-      caregiverName: caregiverName,
-    );
+  void acknowledgeAlert(
+    String alertId,
+    String caregiverName, {
+    double? responderLat,
+    double? responderLng,
+  }) {
+    final repo = _repository;
+    if (repo is EmergencyRepositoryImpl) {
+      repo.acknowledgeAlertWithLocation(
+        alertId: alertId,
+        caregiverName: caregiverName,
+        responderLat: responderLat,
+        responderLng: responderLng,
+      );
+    } else {
+      repo.acknowledgeAlert(alertId: alertId, caregiverName: caregiverName);
+    }
   }
 
   void resolveAlert(String alertId) {

@@ -16,12 +16,18 @@ final class NetworkFailure extends AppFailure {
 }
 
 final class ServerFailure extends AppFailure {
-  const ServerFailure(super.message, {this.statusCode, super.cause});
+  const ServerFailure(
+    super.message, {
+    this.statusCode,
+    this.code,
+    super.cause,
+  });
 
   final int? statusCode;
+  final String? code;
 
   @override
-  List<Object?> get props => [message, statusCode, cause];
+  List<Object?> get props => [message, statusCode, code, cause];
 }
 
 final class ValidationFailure extends AppFailure {

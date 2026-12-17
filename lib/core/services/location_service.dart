@@ -12,14 +12,20 @@ class GeoPoint extends Equatable {
   final double latitude;
   final double longitude;
 
-  /// Canonical Heliopolis (Cairo) home coordinates (`14 شارع الجلاء، مصر الجديدة`).
-  static const GeoPoint heliopolisHome = GeoPoint(30.0886, 31.3219);
+  /// Canonical Al-Agami (Al-Bitash, Alexandria) home coordinates (`العجمي (البيطاش)، الإسكندرية`).
+  static const GeoPoint agamiHome = GeoPoint(31.0950, 29.7610);
 
-  /// Elder walking starting point ~600m southwest of Heliopolis home.
-  static const GeoPoint heliopolisWalkStart = GeoPoint(30.0842, 31.3185);
+  /// Elder walking starting point ~600m southwest of Al-Agami home.
+  static const GeoPoint agamiWalkStart = GeoPoint(31.0910, 29.7575);
 
   /// Caregiver driving position ~2.4km away (`في الطريق للوالد`).
-  static const GeoPoint caregiverApproachStart = GeoPoint(30.0745, 31.3340);
+  static const GeoPoint caregiverApproachStart = GeoPoint(31.1040, 29.7740);
+
+  /// Legacy Heliopolis reference kept for map coordinate compatibility.
+  static const GeoPoint heliopolisHome = agamiHome;
+
+  /// Legacy walking start alias.
+  static const GeoPoint heliopolisWalkStart = agamiWalkStart;
 
   @override
   List<Object?> get props => [latitude, longitude];

@@ -8,6 +8,8 @@ import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
+import '../../../medications/presentation/cubit/medications_cubit.dart';
+import '../../../medications/presentation/screens/incoming_med_alarm_screen.dart';
 import '../../domain/entities/app_settings.dart';
 import '../cubit/app_settings_cubit.dart';
 
@@ -164,6 +166,40 @@ class MedicineAlertsScreen extends StatelessWidget {
                             ),
                             label: Text(
                               l10n.isArabic ? 'اختبار التنبيه' : 'Test Alert',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: OutlinedButton.icon(
+                            key: const Key('preview_incoming_med_alarm_btn'),
+                            onPressed: () {
+                              VibrationService.of(context).medicineReminder();
+                              final meds = context
+                                  .read<MedicationsCubit>()
+                                  .state;
+                              final med = meds
+                                  .where((r) => r.isPending && r.isMedication)
+                                  .firstOrNull ??
+                                  meds.where((r) => r.isMedication).firstOrNull;
+                              SafeNavigator.push(
+                                context,
+                                IncomingMedAlarmScreen(reminder: med),
+                              );
+                            },
+                            style: OutlinedButton.styleFrom(
+                              shape: const StadiumBorder(),
+                            ),
+                            icon: Icon(
+                              Icons.alarm_rounded,
+                              color: c.primary,
+                            ),
+                            label: Text(
+                              l10n.isArabic
+                                  ? 'تجربة شاشة منبه الدواء'
+                                  : 'Preview Full-Screen Alarm',
                             ),
                           ),
                         ),

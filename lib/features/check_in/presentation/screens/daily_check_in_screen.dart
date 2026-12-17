@@ -10,6 +10,7 @@ import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
+import '../../../wellness/presentation/cubit/wellness_cubit.dart';
 import '../cubit/daily_check_in_cubit.dart';
 
 /// Daily Check-in (`طمنّا عليك`) properly handling failure states and localized copy.
@@ -169,8 +170,13 @@ class DailyCheckInScreen extends StatelessWidget {
                     onPressed: checkIn.isSubmitting
                         ? null
                         : () async {
+                            final habits = context
+                                .read<WellnessCubit>()
+                                .habitsFor(userId);
                             final ok = await cubit.submitCheckIn(
                               userId: userId,
+                              waterCups: habits.waterCups,
+                              walkingMinutes: habits.walkingMinutes,
                             );
                             if (!context.mounted) return;
                             if (ok) {

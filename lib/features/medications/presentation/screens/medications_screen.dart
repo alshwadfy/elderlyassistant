@@ -6,39 +6,53 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
+import '../../../../core/utils/arabic_digits.dart';
 import '../../../../core/utils/date_formatters.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/domain/entities/auth_session.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
+import '../../../healthcare/domain/entities/visit_plan_entity.dart';
+import '../../../healthcare/presentation/cubit/healthcare_cubits.dart';
+import '../../../healthcare/presentation/screens/next_visit_screen.dart';
+import '../../../wellness/domain/entities/daily_habits_entity.dart';
+import '../../../wellness/presentation/cubit/wellness_cubit.dart';
 import '../../domain/entities/reminder_entity.dart';
 import '../../domain/repositories/medication_repository.dart';
 import '../cubit/medications_cubit.dart';
+import 'incoming_med_alarm_screen.dart';
 
-/// My Medicines (`أدويتي`) matching Figma `08_meds.png`.
-///
-/// Performance & clean-code improvements:
-/// - Zero `IntrinsicHeight` in scroll loops.
-/// - Confirmation dialog before deleting any reminder.
-/// - `_AddReminderModal` as a `StatefulWidget` properly disposing controllers.
+/// Unified 4-Tab Elder `سجلاتي` (`My Records`) matching Figma Final:
+/// - Tab 0: `الأدوية` (`1411:6863` with inner `اليوم | كل الأدوية | السجل` views)
+/// - Tab 1: `الماء` (`1411:6948` Hydration cup counter + Undo)
+/// - Tab 2: `الحركة` (`1411:6984` Walking minutes counter + Undo)
+/// - Tab 3: `المواعيد` (`1411:7148` Next Visit + Appointment History)
 class MedicationsScreen extends StatefulWidget {
-  const MedicationsScreen({super.key, this.onBackToHome});
+  const MedicationsScreen({
+    super.key,
+    this.onBackToHome,
+    this.initialTab = 0,
+  });
 
   final VoidCallback? onBackToHome;
+  final int initialTab;
 
   @override
   State<MedicationsScreen> createState() => _MedicationsScreenState();
 }
 
 class _MedicationsScreenState extends State<MedicationsScreen> {
+  late int _topTab; // 0: الأدوية, 1: الماء, 2: الحركة, 3: المواعيد
   int _selectedSegment = 0; // 0: اليوم, 1: كل الأدوية, 2: السجل
   StreamSubscription<String>? _syncErrSub;
 
   @override
   void initState() {
     super.initState();
+    _topTab = widget.initialTab.clamp(0, 3);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       try {
@@ -49,9 +63,7 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
             context,
           ).showSnackBar(SnackBar(content: Text(errMsg)));
         });
-      } catch (_) {
-        // Standalone test without MedicationRepository provider.
-      }
+      } catch (_) {}
     });
   }
 
@@ -112,13 +124,19 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
     final auth = context.watch<AuthCubit>().state;
     final allReminders = context.watch<MedicationsCubit>().state;
     final cubit = context.read<MedicationsCubit>();
+    final visits = context.watch<VisitsCubit>().state;
+    final wellnessCubit = context.read<WellnessCubit>();
+    final allHabits = context.watch<WellnessCubit>().state;
 
-    final elderId = auth.userId.startsWith('elder_')
+    final elderId = (auth.role == UserRole.elder && auth.userId.isNotEmpty)
         ? auth.userId
-        : 'elder_hassan';
-    final elderName = auth.userId.startsWith('elder_')
+        : 'elder_nadia';
+    final elderName = (auth.role == UserRole.elder && auth.userName.isNotEmpty)
         ? auth.userName
-        : 'حسن إبراهيم';
+        : 'الحجة نادية سعيد';
+    final firstName = auth.firstName;
+
+    final habits = allHabits[elderId] ?? wellnessCubit.habitsFor(elderId);
 
     final elderReminders = allReminders
         .where((r) => r.elderId == elderId)
@@ -133,8 +151,11 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
     final logItems = elderReminders
         .where((r) => r.isCompleted || r.isSkipped)
         .toList(growable: false);
+    final completedMedCount = elderReminders
+        .where((r) => r.isMedication && r.isCompleted)
+        .length;
+    final totalMedCount = elderReminders.where((r) => r.isMedication).length;
 
-    // Highlight first pending medication dynamically (never hardcoded IDs!)
     final firstPendingMedId = elderReminders
         .where(
           (r) =>
@@ -145,8 +166,12 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
         .firstOrNull
         ?.reminderId;
 
+    final elderVisits = visits
+        .where((v) => v.elderId == elderId)
+        .toList(growable: false);
+
     final dateLabel = DateFormatters.formatFullDate(
-      DateTime(2026, 10, 23),
+      DateTime.now(),
       isArabic: l10n.isArabic,
     );
 
@@ -154,18 +179,18 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
       body: Column(
         children: [
           RafiqSkyHeader(
-            title: l10n.medsTitle,
+            title: l10n.myRecordsTitle,
             onBack:
                 widget.onBackToHome ?? () => Navigator.of(context).maybePop(),
             backLabel: l10n.homeTab,
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Segmented Switcher (`اليوم | كل الأدوية | السجل`)
+                  // 4-Tab Unified Switcher (`الأدوية | الماء | الحركة | المواعيد`)
                   Container(
                     padding: const EdgeInsets.all(5),
                     decoration: BoxDecoration(
@@ -176,304 +201,425 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
                     child: Row(
                       children: [
                         _SegmentPill(
-                          label: l10n.segToday,
-                          isSelected: _selectedSegment == 0,
-                          onTap: () => setState(() => _selectedSegment = 0),
+                          key: const Key('records_tab_meds'),
+                          label: l10n.tabMeds,
+                          isSelected: _topTab == 0,
+                          onTap: () => setState(() => _topTab = 0),
                         ),
                         _SegmentPill(
-                          label: l10n.segAllMeds,
-                          isSelected: _selectedSegment == 1,
-                          onTap: () => setState(() => _selectedSegment = 1),
+                          key: const Key('records_tab_water'),
+                          label: l10n.tabWater,
+                          isSelected: _topTab == 1,
+                          onTap: () => setState(() => _topTab = 1),
                         ),
                         _SegmentPill(
-                          label: l10n.segLog,
-                          isSelected: _selectedSegment == 2,
-                          onTap: () => setState(() => _selectedSegment = 2),
+                          key: const Key('records_tab_movement'),
+                          label: l10n.tabMovement,
+                          isSelected: _topTab == 2,
+                          onTap: () => setState(() => _topTab = 2),
+                        ),
+                        _SegmentPill(
+                          key: const Key('records_tab_appointments'),
+                          label: l10n.tabAppointments,
+                          isSelected: _topTab == 3,
+                          onTap: () => setState(() => _topTab = 3),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    dateLabel,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: c.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
 
-                  if (_selectedSegment == 0) ...[
+                  if (_topTab == 0) ...[
+                    // Inner Medication Filter (`اليوم | كل الأدوية | السجل`)
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: c.surface,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: c.cardBorder,
-                          width: c.borderWidth,
-                        ),
+                        color: c.surfaceVariant,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: c.cardBorder),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      child: Row(
                         children: [
-                          Text(
-                            l10n.scheduleHeader(elderName),
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: c.textSecondary,
-                            ),
+                          _SegmentPill(
+                            label: l10n.segToday,
+                            isSelected: _selectedSegment == 0,
+                            onTap: () => setState(() => _selectedSegment = 0),
                           ),
-                          const SizedBox(height: 10),
-                          if (todayItems.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              child: Text(
-                                l10n.noScheduledMedsTitle,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: c.textSecondary,
-                                ),
-                              ),
-                            )
-                          else
-                            for (var i = 0; i < todayItems.length; i++) ...[
-                              _TimelineMedCard(
-                                reminder: todayItems[i],
-                                isHighlightedDue:
-                                    todayItems[i].reminderId ==
-                                    firstPendingMedId,
-                                onMarkTaken: () {
-                                  VibrationService.of(context).confirm();
-                                  cubit.setStatus(
-                                    todayItems[i].reminderId,
-                                    ReminderStatus.completed,
-                                    actor: DoseLoggedBy.elder,
-                                    actorName: elderName,
-                                  );
-                                },
-                                onSkip: () {
-                                  VibrationService.of(context).warning();
-                                  cubit.setStatus(
-                                    todayItems[i].reminderId,
-                                    ReminderStatus.skipped,
-                                    actor: DoseLoggedBy.elder,
-                                    actorName: elderName,
-                                  );
-                                },
-                                onToggle: () {
-                                  VibrationService.of(context).confirm();
-                                  cubit.toggleStatus(
-                                    todayItems[i].reminderId,
-                                    actor: DoseLoggedBy.elder,
-                                    actorName: elderName,
-                                  );
-                                },
-                              ),
-                              if (i < todayItems.length - 1)
-                                const SizedBox(height: 10),
-                            ],
+                          _SegmentPill(
+                            label: l10n.segAllMeds,
+                            isSelected: _selectedSegment == 1,
+                            onTap: () => setState(() => _selectedSegment = 1),
+                          ),
+                          _SegmentPill(
+                            label: l10n.segLog,
+                            isSelected: _selectedSegment == 2,
+                            onTap: () => setState(() => _selectedSegment = 2),
+                          ),
                         ],
                       ),
                     ),
-                    if (otherMeds.isNotEmpty) ...[
-                      const SizedBox(height: 14),
-                      Text(
-                        l10n.otherMedsSection,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: c.textSecondary,
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.successSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: c.successBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.verified_rounded,
+                            color: c.success,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l10n.isArabic
+                                  ? 'تم أخذ ${l10n.digits(completedMedCount)} من ${l10n.digits(totalMedCount)} جرعات اليوم — ممتاز يا $firstName'
+                                  : 'Taken $completedMedCount of $totalMedCount doses today — great job, $firstName',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: c.success,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: l10n.incomingMedAlarmTitle,
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            onPressed: () => SafeNavigator.push(
+                              context,
+                              const IncomingMedAlarmScreen(),
+                            ),
+                            icon: Icon(
+                              Icons.alarm_rounded,
+                              color: c.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      dateLabel,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (_selectedSegment == 0) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(
+                            color: c.cardBorder,
+                            width: c.borderWidth,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              l10n.scheduleHeader(elderName),
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            if (todayItems.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                                child: Text(
+                                  l10n.noScheduledMedsTitle,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                              )
+                            else
+                              for (var i = 0; i < todayItems.length; i++) ...[
+                                _TimelineMedCard(
+                                  reminder: todayItems[i],
+                                  isHighlightedDue:
+                                      todayItems[i].reminderId ==
+                                      firstPendingMedId,
+                                  onMarkTaken: () {
+                                    VibrationService.of(context).confirm();
+                                    cubit.setStatus(
+                                      todayItems[i].reminderId,
+                                      ReminderStatus.completed,
+                                      actor: DoseLoggedBy.elder,
+                                      actorName: elderName,
+                                    );
+                                  },
+                                  onSkip: () {
+                                    VibrationService.of(context).warning();
+                                    cubit.setStatus(
+                                      todayItems[i].reminderId,
+                                      ReminderStatus.skipped,
+                                      actor: DoseLoggedBy.elder,
+                                      actorName: elderName,
+                                    );
+                                  },
+                                  onToggle: () {
+                                    VibrationService.of(context).confirm();
+                                    cubit.toggleStatus(
+                                      todayItems[i].reminderId,
+                                      actor: DoseLoggedBy.elder,
+                                      actorName: elderName,
+                                    );
+                                  },
+                                ),
+                                if (i < todayItems.length - 1)
+                                  const SizedBox(height: 10),
+                              ],
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      for (final med in otherMeds) ...[
-                        _OtherMedicineCard(
-                          med: med,
-                          onToggle: () => cubit.toggleStatus(
-                            med.reminderId,
-                            actor: DoseLoggedBy.elder,
-                            actorName: elderName,
+                      if (otherMeds.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          l10n.otherMedsSection,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: c.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 8),
-                      ],
-                    ],
-                  ] else if (_selectedSegment == 1) ...[
-                    if (elderReminders.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(22),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: c.cardBorder),
-                        ),
-                        child: Text(
-                          l10n.noScheduledMedsSub,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: c.textSecondary,
+                        for (final med in otherMeds) ...[
+                          _OtherMedicineCard(
+                            med: med,
+                            onToggle: () => cubit.toggleStatus(
+                              med.reminderId,
+                              actor: DoseLoggedBy.elder,
+                              actorName: elderName,
+                            ),
                           ),
-                        ),
-                      )
-                    else
-                      for (final med in elderReminders)
+                          const SizedBox(height: 8),
+                        ],
+                      ],
+                    ] else if (_selectedSegment == 1) ...[
+                      if (elderReminders.isEmpty)
                         Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(14),
+                          padding: const EdgeInsets.all(22),
                           decoration: BoxDecoration(
                             color: c.surface,
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: c.cardBorder,
-                              width: c.borderWidth,
+                            border: Border.all(color: c.cardBorder),
+                          ),
+                          child: Text(
+                            l10n.noScheduledMedsSub,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: c.textSecondary,
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 46,
-                                height: 46,
-                                decoration: BoxDecoration(
-                                  color: c.primaryContainer,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Icon(
-                                  Icons.medication_rounded,
-                                  color: c.primary,
-                                ),
+                        )
+                      else
+                        for (final med in elderReminders)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: c.cardBorder,
+                                width: c.borderWidth,
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      med.title,
-                                      style: TextStyle(
-                                        fontSize: 17.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: c.textPrimary,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: c.primaryContainer,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Icon(
+                                    Icons.medication_rounded,
+                                    color: c.primary,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        med.title,
+                                        style: TextStyle(
+                                          fontSize: 17.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: c.textPrimary,
+                                        ),
                                       ),
-                                    ),
-                                    Text(
-                                      '${l10n.digits(med.formattedTime(isArabic: l10n.isArabic))} · ${med.dosage ?? med.repeatPattern}',
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: c.textSecondary,
+                                      Text(
+                                        '${l10n.digits(med.formattedTime(isArabic: l10n.isArabic))} · ${med.dosage ?? med.repeatPattern}',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.textSecondary,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                tooltip: l10n.deleteBtn,
-                                onPressed: () => _confirmDelete(context, med),
-                                icon: Icon(
-                                  Icons.delete_outline_rounded,
-                                  color: c.emergency,
+                                IconButton(
+                                  tooltip: l10n.deleteBtn,
+                                  onPressed: () => _confirmDelete(context, med),
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: c.emergency,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 54,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _openAddReminderModal(
+                            context,
+                            elderId: elderId,
+                            elderName: elderName,
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: c.primary,
+                            side: BorderSide(color: c.primary, width: 1.5),
+                            shape: const StadiumBorder(),
+                          ),
+                          icon: const Icon(Icons.add_rounded),
+                          label: Text(l10n.addMedOrReminder),
                         ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 54,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _openAddReminderModal(
-                          context,
-                          elderId: elderId,
-                          elderName: elderName,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: c.primary,
-                          side: BorderSide(color: c.primary, width: 1.5),
-                          shape: const StadiumBorder(),
-                        ),
-                        icon: const Icon(Icons.add_rounded),
-                        label: Text(l10n.addMedOrReminder),
                       ),
+                    ] else ...[
+                      if (logItems.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(22),
+                          decoration: BoxDecoration(
+                            color: c.surface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: c.cardBorder),
+                          ),
+                          child: Text(
+                            l10n.noLoggedDosesYet,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        )
+                      else
+                        for (final item in logItems)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: item.isCompleted
+                                  ? c.successSurface
+                                  : c.surface,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: item.isCompleted
+                                    ? c.successBorder
+                                    : c.cardBorder,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.isCompleted
+                                      ? Icons.check_circle_rounded
+                                      : Icons.schedule_rounded,
+                                  color: item.isCompleted
+                                      ? c.success
+                                      : c.warning,
+                                  size: 26,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.title,
+                                        style: TextStyle(
+                                          fontSize: 17.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${item.isCompleted ? l10n.statusCompleted : l10n.statusSkipped} · ${l10n.digits(item.formattedTime(isArabic: l10n.isArabic))}',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                    ],
+                  ] else if (_topTab == 1) ...[
+                    _WaterTabView(
+                      habits: habits,
+                      onAddCup: () {
+                        VibrationService.of(context).confirm();
+                        wellnessCubit.logWaterCup(elderId);
+                      },
+                      onUndo: () {
+                        VibrationService.of(context).tap();
+                        wellnessCubit.undoWaterCup(elderId);
+                      },
+                    ),
+                  ] else if (_topTab == 2) ...[
+                    _MovementTabView(
+                      habits: habits,
+                      onAddWalk: () {
+                        VibrationService.of(context).confirm();
+                        wellnessCubit.logWalkingMinutes(elderId, delta: 5);
+                      },
+                      onUndo: () {
+                        VibrationService.of(context).tap();
+                        wellnessCubit.undoWalkingMinutes(elderId, delta: 5);
+                      },
                     ),
                   ] else ...[
-                    if (logItems.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(22),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: c.cardBorder),
-                        ),
-                        child: Text(
-                          l10n.noLoggedDosesYet,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: c.textSecondary,
-                          ),
-                        ),
-                      )
-                    else
-                      for (final item in logItems)
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: item.isCompleted
-                                ? c.successSurface
-                                : c.surface,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: item.isCompleted
-                                  ? c.successBorder
-                                  : c.cardBorder,
-                              width: 1.5,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                item.isCompleted
-                                    ? Icons.check_circle_rounded
-                                    : Icons.schedule_rounded,
-                                color: item.isCompleted ? c.success : c.warning,
-                                size: 26,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.title,
-                                      style: TextStyle(
-                                        fontSize: 17.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: c.textPrimary,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${item.isCompleted ? l10n.statusCompleted : l10n.statusSkipped} · ${l10n.digits(item.formattedTime(isArabic: l10n.isArabic))}',
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: c.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                    _AppointmentsTabView(visits: elderVisits),
                   ],
 
                   const SizedBox(height: 16),
@@ -491,8 +637,565 @@ class _MedicationsScreenState extends State<MedicationsScreen> {
   }
 }
 
+class _WaterTabView extends StatelessWidget {
+  const _WaterTabView({
+    required this.habits,
+    required this.onAddCup,
+    required this.onUndo,
+  });
+
+  final DailyHabitsEntity habits;
+  final VoidCallback onAddCup;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RafiqFrostedCard(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              RafiqCircularRing(
+                progress: habits.waterProgress,
+                size: 132,
+                strokeWidth: 12,
+                color: c.primary,
+                center: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.isArabic
+                          ? '${l10n.digits(habits.waterCups)} أكواب'
+                          : '${habits.waterCups} cups',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      l10n.isArabic
+                          ? 'الهدف: ${l10n.digits(habits.waterGoalCups)} أكواب'
+                          : 'Goal: ${habits.waterGoalCups} cups',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: habits.waterRemainingCups == 0
+                      ? c.successSurface
+                      : c.primaryContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  habits.waterRemainingCups == 0
+                      ? (l10n.isArabic
+                            ? 'أكملت هدف اليوم! ✓'
+                            : 'Daily goal reached! ✓')
+                      : l10n.waterRemainingLabel(habits.waterRemainingCups),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: habits.waterRemainingCups == 0
+                        ? c.success
+                        : c.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: RafiqGradientButton(
+                      key: const Key('elder_add_water_cup_btn'),
+                      label: l10n.addWaterCupBtn,
+                      onPressed: onAddCup,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SizedBox(
+                      height: 54,
+                      child: OutlinedButton(
+                        key: const Key('elder_undo_water_btn'),
+                        onPressed: habits.waterCups > 0 ? onUndo : null,
+                        style: OutlinedButton.styleFrom(
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Text(
+                          l10n.undoBtn,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        RafiqFrostedCard(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.isArabic ? 'متابعة اليوم' : "Today's Tracking",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    l10n.isArabic
+                        ? 'وقت التسجيل يُحفظ تلقائياً'
+                        : 'Log time is saved automatically',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    l10n.digits(habits.lastWaterLabel(isArabic: l10n.isArabic)),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: c.primary,
+                    ),
+                  ),
+                  Text(
+                    l10n.isArabic ? 'آخر تسجيل' : 'Last logged',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MovementTabView extends StatelessWidget {
+  const _MovementTabView({
+    required this.habits,
+    required this.onAddWalk,
+    required this.onUndo,
+  });
+
+  final DailyHabitsEntity habits;
+  final VoidCallback onAddWalk;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RafiqFrostedCard(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              RafiqCircularRing(
+                progress: habits.walkingProgress,
+                size: 132,
+                strokeWidth: 12,
+                color: c.success,
+                center: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.isArabic
+                          ? '${l10n.digits(habits.walkingMinutes)} دقيقة'
+                          : '${habits.walkingMinutes} min',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      l10n.isArabic
+                          ? 'الهدف اليومي: ${l10n.digits(habits.walkingGoalMinutes)} دقيقة'
+                          : 'Daily goal: ${habits.walkingGoalMinutes} min',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: habits.walkingRemainingMinutes == 0
+                      ? c.successSurface
+                      : c.primaryContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  habits.walkingRemainingMinutes == 0
+                      ? (l10n.isArabic
+                            ? 'أكملت هدف المشي اليوم! ✓'
+                            : 'Daily walk goal reached! ✓')
+                      : l10n.walkRemainingLabel(habits.walkingRemainingMinutes),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: habits.walkingRemainingMinutes == 0
+                        ? c.success
+                        : c.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: RafiqGradientButton(
+                      key: const Key('elder_add_walk_btn'),
+                      label: l10n.addWalk5MinBtn,
+                      onPressed: onAddWalk,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SizedBox(
+                      height: 54,
+                      child: OutlinedButton(
+                        key: const Key('elder_undo_walk_btn'),
+                        onPressed: habits.walkingMinutes > 0 ? onUndo : null,
+                        style: OutlinedButton.styleFrom(
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Text(
+                          l10n.undoBtn,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        RafiqFrostedCard(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.isArabic ? 'متابعة اليوم' : "Today's Activity",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    l10n.isArabic
+                        ? 'تحرّك حسب قدرتك وخطة رعايتك'
+                        : 'Move comfortably within your care plan',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    l10n.digits(
+                      habits.lastWalkingLabel(isArabic: l10n.isArabic),
+                    ),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: c.success,
+                    ),
+                  ),
+                  Text(
+                    l10n.isArabic ? 'آخر مشي' : 'Last walk',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AppointmentsTabView extends StatelessWidget {
+  const _AppointmentsTabView({required this.visits});
+
+  final List<VisitPlanEntity> visits;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rafiqColors;
+    final l10n = context.l10n;
+    final nextVisit =
+        visits.where((v) => v.status == VisitStatus.upcoming).firstOrNull;
+    final history = visits;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (nextVisit != null) ...[
+          RafiqFrostedCard(
+            padding: const EdgeInsets.all(18),
+            borderColor: c.primary.withValues(alpha: 0.45),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.primaryContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        l10n.isArabic
+                            ? 'الموعد القادم · ${nextVisit.specialty}'
+                            : 'Next Visit · ${nextVisit.specialty}',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: c.primary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      l10n.isArabic ? 'بعد 6 أيام' : 'In 6 days',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: c.success,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  nextVisit.hospitalName,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${l10n.digits(nextVisit.dateLabel(isArabic: l10n.isArabic))} · ${l10n.digits(nextVisit.timeLabel(isArabic: l10n.isArabic))}',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.primary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${nextVisit.address} · ${l10n.isArabic ? "المرافق" : "Companion"}: ${nextVisit.companionName}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                RafiqGradientButton(
+                  key: const Key('records_open_next_visit_btn'),
+                  label: l10n.isArabic
+                      ? 'عرض تفاصيل زيارتي القادمة'
+                      : 'View Next Visit Details',
+                  icon: Icons.calendar_month_rounded,
+                  onPressed: () =>
+                      SafeNavigator.push(context, const NextVisitScreen()),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        Text(
+          l10n.isArabic ? 'سجل المواعيد' : 'Appointments History',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: c.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (history.isEmpty)
+          RafiqFrostedCard(
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              l10n.isArabic
+                  ? 'لا توجد مواعيد طبية مسجّلة حالياً.'
+                  : 'No medical appointments recorded yet.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: c.textSecondary,
+              ),
+            ),
+          )
+        else
+          for (final v in history)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: RafiqFrostedCard(
+                padding: const EdgeInsets.all(14),
+                borderColor: v.status == VisitStatus.cancelled
+                    ? c.emergencyBorder
+                    : (v.status == VisitStatus.past ? c.successBorder : null),
+                onTap: () => SafeNavigator.push(
+                  context,
+                  NextVisitScreen(visit: v),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      v.status == VisitStatus.cancelled
+                          ? Icons.cancel_outlined
+                          : (v.status == VisitStatus.past
+                                ? Icons.check_circle_rounded
+                                : Icons.event_available_rounded),
+                      color: v.status == VisitStatus.cancelled
+                          ? c.emergency
+                          : (v.status == VisitStatus.past
+                                ? c.success
+                                : c.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${v.doctorName} · ${v.hospitalName}',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            '${l10n.digits(v.dateLabel(isArabic: l10n.isArabic))} · ${l10n.digits(v.timeLabel(isArabic: l10n.isArabic))}',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: v.status == VisitStatus.cancelled
+                            ? c.emergencySurface
+                            : (v.status == VisitStatus.past
+                                  ? c.successSurface
+                                  : c.primaryContainer),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        v.status == VisitStatus.cancelled
+                            ? (l10n.isArabic ? 'ملغي' : 'Cancelled')
+                            : (v.status == VisitStatus.past
+                                  ? (l10n.isArabic ? 'مكتمل' : 'Done')
+                                  : (l10n.isArabic ? 'قادم' : 'Upcoming')),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: v.status == VisitStatus.cancelled
+                              ? c.emergency
+                              : (v.status == VisitStatus.past
+                                    ? c.success
+                                    : c.primary),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
 class _SegmentPill extends StatelessWidget {
   const _SegmentPill({
+    super.key,
     required this.label,
     required this.isSelected,
     required this.onTap,
@@ -520,8 +1223,10 @@ class _SegmentPill extends StatelessWidget {
             ),
             child: Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w800,
                 color: isSelected ? Colors.white : c.textSecondary,
               ),
@@ -818,6 +1523,26 @@ class _AddReminderSheetState extends State<_AddReminderSheet> {
     super.dispose();
   }
 
+  DateTime _parseTimeInput(String raw) {
+    final now = DateTime.now();
+    final ascii = ArabicDigits.toWesternDigits(raw.trim()).toLowerCase();
+    final match = RegExp(r'(\d{1,2})(?::(\d{2}))?').firstMatch(ascii);
+    if (match == null) return now;
+    var hour = int.tryParse(match.group(1)!) ?? now.hour;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final isPm = ascii.contains('م') || ascii.contains('pm');
+    final isAm = ascii.contains('ص') || ascii.contains('am');
+    if (isPm && hour < 12) hour += 12;
+    if (isAm && hour == 12) hour = 0;
+    return DateTime(
+      now.year,
+      now.month,
+      now.day,
+      hour.clamp(0, 23),
+      minute.clamp(0, 59),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.rafiqColors;
@@ -866,6 +1591,7 @@ class _AddReminderSheetState extends State<_AddReminderSheet> {
               onPressed: () {
                 final title = _titleCtrl.text.trim();
                 if (title.isEmpty) return;
+                final parsedTime = _parseTimeInput(_timeCtrl.text);
                 context.read<MedicationsCubit>().addReminder(
                   ReminderEntity(
                     reminderId: 'rem_${DateTime.now().microsecondsSinceEpoch}',
@@ -873,9 +1599,15 @@ class _AddReminderSheetState extends State<_AddReminderSheet> {
                     elderName: widget.elderName,
                     type: ReminderType.medication,
                     title: title,
-                    scheduledTime: DateTime.now(),
-                    timeLabelAr: _timeCtrl.text.trim(),
-                    timeLabelEn: _timeCtrl.text.trim(),
+                    scheduledTime: parsedTime,
+                    timeLabelAr: DateFormatters.formatTime(
+                      parsedTime,
+                      isArabic: true,
+                    ),
+                    timeLabelEn: DateFormatters.formatTime(
+                      parsedTime,
+                      isArabic: false,
+                    ),
                     repeatPattern: 'يومياً',
                     status: ReminderStatus.pending,
                     dosage: _dosageCtrl.text.trim(),

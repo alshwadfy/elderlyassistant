@@ -69,7 +69,11 @@ class DailyCheckInCubit extends Cubit<DailyCheckInState> {
   void toggleWater() => emit(state.copyWith(drankWater: !state.drankWater));
   void toggleMovement() => emit(state.copyWith(movedToday: !state.movedToday));
 
-  Future<bool> submitCheckIn({String userId = 'elder_hassan'}) async {
+  Future<bool> submitCheckIn({
+    String userId = 'elder_nadia',
+    int? waterCups,
+    int? walkingMinutes,
+  }) async {
     if (state.isSubmitting) return false;
     emit(state.copyWith(isSubmitting: true, clearError: true));
 
@@ -81,6 +85,8 @@ class DailyCheckInCubit extends Cubit<DailyCheckInState> {
         tookMedicines: state.tookMedicines,
         drankWater: state.drankWater,
         movedToday: state.movedToday,
+        waterCups: waterCups,
+        walkingMinutes: walkingMinutes,
       );
     } catch (e) {
       if (!isClosed) {

@@ -6,6 +6,7 @@ import '../../../../core/services/external_launcher_service.dart';
 import '../../../../core/services/vibration_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/utils/date_formatters.dart';
+import '../../../../core/widgets/platform_broadcast_banner.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/safe_tap.dart';
 import '../../../auth/domain/entities/auth_session.dart';
@@ -20,14 +21,17 @@ import '../cubit/family_cubits.dart';
 import 'family_account_settings_screen.dart';
 import 'family_active_sos_screen.dart';
 import 'family_incoming_sos_screen.dart';
+import 'family_linking_screen.dart';
 import 'family_portal_header.dart';
+import 'family_saved_hospitals_screen.dart';
+import 'family_support_report_screen.dart';
 import 'family_visits_list_screen.dart';
 import 'safe_location_screen.dart';
 import 'senior_medical_card_screen.dart';
 import 'weekly_report_screen.dart';
 
 /// Family Reassurance Dashboard (`223:3584` `لوحة الطمأنينة`):
-/// - Senior selector pills (`حسن إبراهيم | كمال فاروق`)
+/// - Senior selector pills (`الحجة نادية سعيد | كمال فاروق`)
 /// - Live Emergency SOS Banner -> opens `FamilyIncomingSosScreen` or `FamilyActiveSosScreen`
 /// - `طمأنينة اليوم` Frosted Card with `RafiqCircularRing` (`completed/total جرعات`)
 /// - **2×2 Bento Grid**: `إدارة الأدوية`, `الزيارات الطبية`, `الموقع الآمن`, `تقرير الأسبوع`
@@ -70,15 +74,89 @@ class FamilyOverviewScreen extends StatelessWidget {
 
     final caregiverName = auth.role == UserRole.family
         ? auth.userName
-        : 'فاطمة أحمد';
+        : 'فاطمة حسن';
     final caregiverInitials = auth.role == UserRole.family
         ? auth.initials
-        : 'ف.أ';
+        : 'ف.ح';
 
     final headerDate = DateFormatters.formatShortDate(
-      DateTime(2026, 10, 23),
+      DateTime.now(),
       isArabic: l10n.isArabic,
     );
+
+    if (!selectedState.hasElders) {
+      return RafiqMeshScaffold(
+        body: Column(
+          children: [
+            FamilyPortalHeader(
+              title: l10n.familyGreeting(caregiverName),
+              subtitle:
+                  '${l10n.famReassuranceTitle} · ${l10n.familyDateHeader(l10n.digits(headerDate))}',
+              userInitials: caregiverInitials,
+              onAvatarTap: () => SafeNavigator.push(
+                context,
+                const FamilyAccountSettingsScreen(),
+              ),
+            ),
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: RafiqFrostedCard(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.link_rounded,
+                          size: 48,
+                          color: c.primary,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.isArabic
+                              ? 'لا يوجد حساب كبير سن مرتبط بعد'
+                              : 'No Linked Elder Account Yet',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          l10n.isArabic
+                              ? 'أدخل كود الربط (٦ أرقام) أو رقم هاتف الوالد لبدء المتابعة.'
+                              : 'Enter the 6-digit pairing code or elder phone number to link.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        RafiqGradientButton(
+                          label: l10n.isArabic
+                              ? 'ربط حساب الوالد الآن'
+                              : 'Link Elder Account Now',
+                          icon: Icons.person_add_alt_1_rounded,
+                          onPressed: () => SafeNavigator.push(
+                            context,
+                            const FamilyLinkingScreen(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return RafiqMeshScaffold(
       body: Column(
@@ -107,6 +185,7 @@ class FamilyOverviewScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const PlatformBroadcastBanner(isFamilyRole: true),
                   if (openAlert != null)
                     _OpenAlertCard(
                       alert: openAlert,
@@ -331,10 +410,10 @@ class FamilyOverviewScreen extends StatelessWidget {
                           icon: Icons.location_on_rounded,
                           iconColor: const Color(0xFFB45309),
                           iconBg: const Color(0xFFFEF3C7),
-                          title: l10n.famBentoSafeLoc,
+                          title: l10n.homeAddressLabel,
                           subtitle: l10n.isArabic
-                              ? 'نطاق المنزل · ١٥٠ م'
-                              : 'Home Zone · 150 m',
+                              ? 'عنوان المنزل المحفوظ'
+                              : 'Saved Home Address',
                           onTap: () => SafeNavigator.push(
                             context,
                             const SafeLocationScreen(),
@@ -360,6 +439,69 @@ class FamilyOverviewScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 14),
+
+                  // Caregiver-Managed Private Saved Hospitals Quick Tile
+                  SafeTap(
+                    key: const Key('family_saved_hospitals_tile'),
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const FamilySavedHospitalsScreen(),
+                    ),
+                    child: RafiqFrostedCard(
+                      padding: const EdgeInsets.all(15),
+                      borderRadius: 20,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: c.primaryContainer,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(
+                              Icons.local_hospital_rounded,
+                              color: c.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.isArabic
+                                      ? 'المستشفيات المسجّلة للعائلة'
+                                      : 'Family-Saved Hospitals',
+                                  style: TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  l10n.isArabic
+                                      ? 'إضافة وتعديل مستشفيات الوالد الخاصة وأرقامها وإحداثياتها'
+                                      : 'Add & edit private hospitals, phones & coordinates',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: c.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
 
                   // Senior Emergency Medical Card Quick Tile
                   SafeTap(
@@ -402,6 +544,67 @@ class FamilyOverviewScreen extends StatelessWidget {
                                   l10n.isArabic
                                       ? 'فصيلة الدم والحساسية والطبيب المعالج'
                                       : 'Blood type, allergies & treating physician',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: c.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Caregiver Technical Support Report (`#20 SupportReport`)
+                  SafeTap(
+                    key: const Key('family_support_report_tile'),
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => SafeNavigator.push(
+                      context,
+                      const FamilySupportReportScreen(),
+                    ),
+                    child: RafiqFrostedCard(
+                      padding: const EdgeInsets.all(15),
+                      borderRadius: 20,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: c.warningSurface,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(
+                              Icons.support_agent_rounded,
+                              color: c.warning,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.supportReportTitle,
+                                  style: TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  l10n.isArabic
+                                      ? 'إرسال بلاغ تقني لفريق الإدارة (بدون بيانات طبية)'
+                                      : 'Send technical bug or alert report to Admin',
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,

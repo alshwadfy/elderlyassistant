@@ -56,6 +56,10 @@ class FamilyContactsCubit extends Cubit<List<EmergencyContactEntity>> {
     return _repository.deleteContact(contactId, allowEmpty: allowEmpty);
   }
 
+  bool revokeCaregiverAccess(String contactId) {
+    return _repository.revokeCaregiverAccess(contactId);
+  }
+
   @override
   Future<void> close() async {
     await _sub?.cancel();
@@ -120,10 +124,30 @@ class LinkedEldersState extends Equatable {
   final List<LinkedElderEntity> elders;
   final String selectedElderId;
 
-  LinkedElderEntity get activeElder {
+  static const LinkedElderEntity _emptyPlaceholder = LinkedElderEntity(
+    elderId: '',
+    name: '',
+    age: 0,
+    relationAr: '',
+    relationEn: '',
+    conditionsAr: '',
+    conditionsEn: '',
+    initials: 'ر',
+    homeAddress: '',
+    phone: '',
+    pairingCode: '',
+  );
+
+  bool get hasElders => elders.isNotEmpty;
+
+  LinkedElderEntity? get activeElderOrNull {
+    if (elders.isEmpty) return null;
     return elders.where((e) => e.elderId == selectedElderId).firstOrNull ??
         elders.first;
   }
+
+  /// Safe non-throwing accessor (returns empty placeholder if no elder is linked yet).
+  LinkedElderEntity get activeElder => activeElderOrNull ?? _emptyPlaceholder;
 
   @override
   List<Object?> get props => [elders, selectedElderId];
@@ -161,7 +185,7 @@ class LinkedEldersCubit extends Cubit<List<LinkedElderEntity>> {
   }
 }
 
-/// Active selected senior switcher Cubit (`حسن إبراهيم` / `كمال فاروق`) across Family Portal.
+/// Active selected senior switcher Cubit (`الحجة نادية سعيد` / `كمال فاروق`) across Family Portal.
 class SelectedElderCubit extends Cubit<LinkedEldersState> {
   SelectedElderCubit({FamilyRepository? repository})
     : this._(
@@ -337,6 +361,74 @@ class FamilyNotificationsCubit extends Cubit<List<FamilyNotificationItem>> {
   void push(FamilyNotificationItem item) => _repository.pushNotification(item);
 
   void markAllRead() => _repository.markAllNotificationsRead();
+
+  @override
+  Future<void> close() async {
+    await _sub?.cancel();
+    if (_ownsRepository) _repository.dispose();
+    return super.close();
+  }
+}
+
+/// Caregiver Technical Support Reports Cubit (`SupportReport` #20).
+class SupportReportsCubit extends Cubit<List<SupportReportItem>> {
+  SupportReportsCubit({FamilyRepository? repository})
+    : this._(
+        repository ?? FamilyRepositoryImpl(),
+        ownsRepository: repository == null,
+      );
+
+  SupportReportsCubit._(this._repository, {required bool ownsRepository})
+    : _ownsRepository = ownsRepository,
+      super(_repository.currentSupportReports) {
+    _sub = _repository.watchSupportReports().listen((items) {
+      if (!isClosed) emit(items);
+    });
+  }
+
+  final FamilyRepository _repository;
+  final bool _ownsRepository;
+  StreamSubscription<List<SupportReportItem>>? _sub;
+
+  Future<SupportReportItem> submitReport({
+    required SupportReportCategory category,
+    required String description,
+  }) {
+    return _repository.submitSupportReport(
+      category: category,
+      description: description,
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    await _sub?.cancel();
+    if (_ownsRepository) _repository.dispose();
+    return super.close();
+  }
+}
+
+/// Platform Broadcasts Cubit (`PlatformBroadcast` #21).
+class PlatformBroadcastsCubit extends Cubit<List<PlatformBroadcastItem>> {
+  PlatformBroadcastsCubit({FamilyRepository? repository})
+    : this._(
+        repository ?? FamilyRepositoryImpl(),
+        ownsRepository: repository == null,
+      );
+
+  PlatformBroadcastsCubit._(this._repository, {required bool ownsRepository})
+    : _ownsRepository = ownsRepository,
+      super(_repository.currentBroadcasts) {
+    _sub = _repository.watchBroadcasts().listen((items) {
+      if (!isClosed) emit(items);
+    });
+  }
+
+  final FamilyRepository _repository;
+  final bool _ownsRepository;
+  StreamSubscription<List<PlatformBroadcastItem>>? _sub;
+
+  void dismiss(String broadcastId) => _repository.dismissBroadcast(broadcastId);
 
   @override
   Future<void> close() async {

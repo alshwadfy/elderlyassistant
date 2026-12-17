@@ -7,6 +7,7 @@ import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_logo.dart';
 import '../../../../core/widgets/safe_tap.dart';
 import '../../../settings/presentation/cubit/app_settings_cubit.dart';
+import 'intro_onboarding_screen.dart';
 import 'login_form_screen.dart';
 import 'onboarding_screen.dart';
 import 'register_screen.dart';
@@ -194,6 +195,31 @@ class LandingScreen extends StatelessWidget {
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
                           color: c.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: SizedBox(
+                      height: 48,
+                      child: TextButton.icon(
+                        key: const Key('landing_tour_btn'),
+                        onPressed: () => SafeNavigator.push(
+                          context,
+                          const IntroOnboardingScreen(),
+                        ),
+                        icon: Icon(
+                          Icons.explore_outlined,
+                          size: 18,
+                          color: c.textSecondary,
+                        ),
+                        label: Text(
+                          l10n.isArabic ? 'تعرّف على رفيق' : 'Tour Rafiq',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.textSecondary,
+                          ),
                         ),
                       ),
                     ),

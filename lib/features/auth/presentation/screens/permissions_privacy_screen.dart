@@ -26,10 +26,13 @@ class _PermissionsPrivacyScreenState extends State<PermissionsPrivacyScreen> {
   final TapThrottle _throttle = TapThrottle();
 
   void _proceedNext(BuildContext context) {
-    _throttle.run(() {
+    _throttle.run(() async {
       VibrationService.of(context).confirm();
-      final role = context.read<AuthCubit>().state.role;
+      final authCubit = context.read<AuthCubit>();
+      final role = authCubit.state.role;
       if (role == UserRole.family) {
+        await authCubit.completeOnboardingAuthentication(role: UserRole.family);
+        if (!context.mounted) return;
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const FamilyShellScreen()),
           (route) => false,

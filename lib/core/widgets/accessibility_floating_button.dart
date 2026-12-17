@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../features/settings/presentation/cubit/app_settings_cubit.dart';
 import '../l10n/app_localizations.dart';
+import '../services/tts_service.dart';
 import '../theme/rafiq_colors.dart';
 
 /// Floating Action Button triggering the quick Accessibility sheet.
@@ -218,13 +221,28 @@ class AccessibilityMenuSheet extends StatelessWidget {
             const SizedBox(height: 14),
             ElevatedButton.icon(
               onPressed: () {
+                final willEnable = !settings.isReadingAloud;
                 cubit.toggleReadAloud();
+                final tts = TtsService.of(context);
+                if (willEnable) {
+                  unawaited(
+                    tts.speak(
+                      l10n.isArabic
+                          ? 'تم تفعيل القراءة الصوتية للشاشة في تطبيق رفيق.'
+                          : 'Screen read aloud is now active in Rafiq.',
+                      isArabic: l10n.isArabic,
+                      speechRate: settings.numericSpeechRate,
+                    ),
+                  );
+                } else {
+                  unawaited(tts.stop());
+                }
                 final messenger = ScaffoldMessenger.of(context);
                 Navigator.pop(context);
                 messenger.showSnackBar(
                   SnackBar(
                     content: Text(
-                      !settings.isReadingAloud
+                      willEnable
                           ? '🔊 ${l10n.readAloudActive}'
                           : '${l10n.readAloud}: ${l10n.offLabel}',
                     ),

@@ -4,8 +4,8 @@ import '../entities/family_portal_models.dart';
 import '../entities/linked_elder_entity.dart';
 
 /// Shared Single-Source-of-Truth contract for priority contacts, caregiver consent
-/// requests, linked elders, medical cards, safe-zone geofence, and notifications
-/// across Elder App and Family Portal.
+/// requests, linked elders, medical cards, home address, support reports,
+/// platform broadcasts, and notifications across Elder App and Family Portal.
 abstract interface class FamilyRepository {
   List<EmergencyContactEntity> get currentContacts;
   Stream<List<EmergencyContactEntity>> watchContacts();
@@ -36,6 +36,9 @@ abstract interface class FamilyRepository {
   /// Deletes a contact and re-indexes priority order. Refuses if only 1
   /// emergency contact remains unless `allowEmpty` is true.
   bool deleteContact(String contactId, {bool allowEmpty = false});
+
+  /// Revokes a linked caregiver's access (`1411:8576`).
+  bool revokeCaregiverAccess(String contactId);
 
   /// Submits a new caregiver link request from the Family App (`ربط حساب الوالد`).
   CaregiverRequestEntity submitLinkRequest({
@@ -69,6 +72,17 @@ abstract interface class FamilyRepository {
   Stream<List<FamilyNotificationItem>> watchNotifications();
   void pushNotification(FamilyNotificationItem item);
   void markAllNotificationsRead();
+
+  List<SupportReportItem> get currentSupportReports;
+  Stream<List<SupportReportItem>> watchSupportReports();
+  Future<SupportReportItem> submitSupportReport({
+    required SupportReportCategory category,
+    required String description,
+  });
+
+  List<PlatformBroadcastItem> get currentBroadcasts;
+  Stream<List<PlatformBroadcastItem>> watchBroadcasts();
+  void dismissBroadcast(String broadcastId);
 
   void dispose();
 }

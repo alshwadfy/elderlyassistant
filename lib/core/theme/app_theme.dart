@@ -39,22 +39,31 @@ class AppTheme {
     required Brightness brightness,
     required bool highContrast,
     double letterSpacing = 0.0,
+    bool isArabic = false,
   }) {
-    if (letterSpacing == 0.0) {
+    // Arabic cursive ligatures break if any non-zero letterSpacing is applied.
+    // Convert requested spacing into gentle line-height relief for Arabic while
+    // locking Arabic letterSpacing strictly to 0.0.
+    final clampedSpacing = letterSpacing.clamp(0.0, 2.0);
+    final effectiveLetterSpacing = isArabic ? 0.0 : clampedSpacing;
+    final lineHeightBoost = isArabic ? (clampedSpacing * 0.12) : 0.0;
+
+    if (effectiveLetterSpacing == 0.0 && lineHeightBoost == 0.0) {
       if (brightness == Brightness.dark) {
         return highContrast ? darkHighContrastTheme : darkTheme;
       }
       return highContrast ? lightHighContrastTheme : lightTheme;
     }
     final key =
-        '${brightness.name}_${highContrast}_${letterSpacing.toStringAsFixed(1)}';
+        '${brightness.name}_${highContrast}_${effectiveLetterSpacing.toStringAsFixed(1)}_${lineHeightBoost.toStringAsFixed(2)}';
     return _cache.putIfAbsent(
       key,
       () => _buildTheme(
         colors: brightness == Brightness.dark
             ? (highContrast ? RafiqColors.nightHighContrast : RafiqColors.night)
             : (highContrast ? RafiqColors.dayHighContrast : RafiqColors.day),
-        letterSpacing: letterSpacing.clamp(0.0, 2.0),
+        letterSpacing: effectiveLetterSpacing,
+        lineHeightBoost: lineHeightBoost,
       ),
     );
   }
@@ -62,6 +71,7 @@ class AppTheme {
   static TextTheme _buildTextTheme(
     RafiqColors c, {
     required double letterSpacing,
+    double lineHeightBoost = 0.0,
   }) {
     return TextTheme(
       displayLarge: TextStyle(
@@ -69,7 +79,7 @@ class AppTheme {
         fontSize: 34,
         fontWeight: FontWeight.w800,
         color: c.textPrimary,
-        height: 1.25,
+        height: 1.25 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       displayMedium: TextStyle(
@@ -77,7 +87,7 @@ class AppTheme {
         fontSize: 28,
         fontWeight: FontWeight.w800,
         color: c.textPrimary,
-        height: 1.25,
+        height: 1.25 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       headlineLarge: TextStyle(
@@ -85,7 +95,7 @@ class AppTheme {
         fontSize: 26,
         fontWeight: FontWeight.w800,
         color: c.textPrimary,
-        height: 1.3,
+        height: 1.3 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       headlineMedium: TextStyle(
@@ -93,7 +103,7 @@ class AppTheme {
         fontSize: 22,
         fontWeight: FontWeight.w700,
         color: c.textPrimary,
-        height: 1.35,
+        height: 1.35 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       headlineSmall: TextStyle(
@@ -101,7 +111,7 @@ class AppTheme {
         fontSize: 20,
         fontWeight: FontWeight.w700,
         color: c.textPrimary,
-        height: 1.35,
+        height: 1.35 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       titleLarge: TextStyle(
@@ -130,7 +140,7 @@ class AppTheme {
         fontSize: 18,
         fontWeight: FontWeight.w600,
         color: c.textPrimary,
-        height: 1.5,
+        height: 1.5 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       bodyMedium: TextStyle(
@@ -138,7 +148,7 @@ class AppTheme {
         fontSize: 16,
         fontWeight: FontWeight.w500,
         color: c.textSecondary,
-        height: 1.5,
+        height: 1.5 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       bodySmall: TextStyle(
@@ -146,7 +156,7 @@ class AppTheme {
         fontSize: 14,
         fontWeight: FontWeight.w500,
         color: c.textSecondary,
-        height: 1.4,
+        height: 1.4 + lineHeightBoost,
         letterSpacing: letterSpacing,
       ),
       labelLarge: TextStyle(
@@ -176,6 +186,7 @@ class AppTheme {
   static ThemeData _buildTheme({
     required RafiqColors colors,
     required double letterSpacing,
+    double lineHeightBoost = 0.0,
   }) {
     final colorScheme = colors.isDark
         ? ColorScheme.dark(
@@ -223,7 +234,11 @@ class AppTheme {
       cardColor: colors.surface,
       canvasColor: colors.background,
       materialTapTargetSize: MaterialTapTargetSize.padded,
-      textTheme: _buildTextTheme(colors, letterSpacing: letterSpacing),
+      textTheme: _buildTextTheme(
+        colors,
+        letterSpacing: letterSpacing,
+        lineHeightBoost: lineHeightBoost,
+      ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           minimumSize: const Size(48, 56),

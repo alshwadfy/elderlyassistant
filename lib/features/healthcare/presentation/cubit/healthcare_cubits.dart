@@ -8,13 +8,69 @@ import '../../domain/repositories/healthcare_repository.dart';
 
 class HospitalsCubit extends Cubit<List<HospitalEntity>> {
   HospitalsCubit({HealthcareRepository? repository})
-    : _repository = repository ?? HealthcareRepositoryImpl(),
-      super((repository ?? HealthcareRepositoryImpl()).allHospitals);
+    : this._(
+        repository ?? HealthcareRepositoryImpl(),
+        ownsRepository: repository == null,
+      );
+
+  HospitalsCubit._(this._repository, {required bool ownsRepository})
+    : _ownsRepository = ownsRepository,
+      super(_repository.allHospitals) {
+    _sub = _repository.watchHospitals().listen((_) {
+      if (!isClosed) {
+        emit(
+          _repository.filterHospitals(
+            specialty: _activeSpecialty,
+            query: _activeQuery,
+            elderId: _activeElderId,
+            only24hEmergency: _only24hEmergency,
+          ),
+        );
+      }
+    });
+  }
 
   final HealthcareRepository _repository;
+  final bool _ownsRepository;
+  StreamSubscription<List<HospitalEntity>>? _sub;
+  String _activeSpecialty = 'الكل';
+  String _activeQuery = '';
+  String? _activeElderId;
+  bool _only24hEmergency = false;
 
-  void filter({String specialty = 'الكل', String query = ''}) {
-    emit(_repository.filterHospitals(specialty: specialty, query: query));
+  List<HospitalEntity> get allSavedHospitals => _repository.allHospitals;
+
+  void filter({
+    String specialty = 'الكل',
+    String query = '',
+    String? elderId,
+    bool only24hEmergency = false,
+  }) {
+    _activeSpecialty = specialty;
+    _activeQuery = query;
+    _activeElderId = elderId;
+    _only24hEmergency = only24hEmergency;
+    emit(
+      _repository.filterHospitals(
+        specialty: specialty,
+        query: query,
+        elderId: elderId,
+        only24hEmergency: only24hEmergency,
+      ),
+    );
+  }
+
+  void addHospital(HospitalEntity hospital) => _repository.addHospital(hospital);
+  void updateHospital(HospitalEntity updated) =>
+      _repository.updateHospital(updated);
+  void deleteHospital(String providerId) =>
+      _repository.deleteHospital(providerId);
+
+  @override
+  Future<void> close() async {
+    await _sub?.cancel();
+    if (_ownsRepository) _repository.dispose();
+    return super.close();
   }
 }
 

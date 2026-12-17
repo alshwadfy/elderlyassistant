@@ -3,19 +3,61 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/network/rafiq_api_client.dart';
 import '../../data/repositories/settings_repository_impl.dart';
 import '../../domain/entities/app_settings.dart';
 import '../../domain/repositories/settings_repository.dart';
 
 /// Persisted global settings & accessibility controller (`Cubit`).
 class AppSettingsCubit extends Cubit<AppSettingsState> {
-  AppSettingsCubit({SettingsRepository? repository, DateTime Function()? clock})
-    : _repository = repository ?? SettingsRepositoryImpl(clock: clock),
-      _clock = clock ?? DateTime.now,
-      super((repository ?? SettingsRepositoryImpl(clock: clock)).loadSync());
+  AppSettingsCubit({
+    SettingsRepository? repository,
+    RafiqApiClient? apiClient,
+    DateTime Function()? clock,
+  }) : _repository = repository ?? SettingsRepositoryImpl(clock: clock),
+       _apiClient = apiClient,
+       _clock = clock ?? DateTime.now,
+       super((repository ?? SettingsRepositoryImpl(clock: clock)).loadSync());
 
   final SettingsRepository _repository;
+  final RafiqApiClient? _apiClient;
   final DateTime Function() _clock;
+
+  /// Hydrates elder's remote `voice_persona` & `speech_speed` (`GET /api/me/voice-settings`).
+  Future<void> hydrateVoiceSettings() async {
+    final api = _apiClient;
+    if (api == null || !api.isLiveConfigured) return;
+    final res = await api.fetchVoiceSettingsRemote(isArabic: state.isArabic);
+    if (isClosed) return;
+    res.fold(
+      onSuccess: (json) {
+        if (json.isEmpty) return;
+        final rawPersona =
+            (json['voice_persona'] ?? json['persona'])?.toString().toLowerCase();
+        final rawSpeed = json['speech_speed'] ?? json['speech_rate'];
+        final speedNum = rawSpeed is num
+            ? rawSpeed.toDouble()
+            : double.tryParse(rawSpeed?.toString() ?? '');
+        var next = state;
+        if (rawPersona != null) {
+          final parsedPersona = VoicePersona.values.where(
+            (p) => p.name == rawPersona,
+          ).firstOrNull;
+          if (parsedPersona != null) {
+            next = next.copyWith(voicePersona: parsedPersona);
+          }
+        }
+        if (speedNum != null) {
+          final parsedSpeed = speedNum <= 0.92
+              ? SpeechSpeed.slow
+              : (speedNum >= 1.08 ? SpeechSpeed.fast : SpeechSpeed.normal);
+          next = next.copyWith(speechSpeed: parsedSpeed);
+        }
+        _commit(next);
+      },
+      onFailure: (_) {},
+    );
+  }
 
   void _commit(AppSettingsState next) {
     if (next == state) return;
@@ -103,10 +145,29 @@ class AppSettingsCubit extends Cubit<AppSettingsState> {
 
   void setVoicePersona(VoicePersona persona) {
     _commit(state.copyWith(voicePersona: persona));
+    if (_apiClient != null && _apiClient.isLiveConfigured) {
+      unawaited(
+        _apiClient.updateVoiceSettingsRemote(
+          voicePersona: persona.name,
+          speechRate: state.numericSpeechRate,
+          isArabic: state.isArabic,
+        ),
+      );
+    }
   }
 
   void setSpeechSpeed(SpeechSpeed speed) {
-    _commit(state.copyWith(speechSpeed: speed));
+    final next = state.copyWith(speechSpeed: speed);
+    _commit(next);
+    if (_apiClient != null && _apiClient.isLiveConfigured) {
+      unawaited(
+        _apiClient.updateVoiceSettingsRemote(
+          voicePersona: next.voicePersona.name,
+          speechRate: next.numericSpeechRate,
+          isArabic: next.isArabic,
+        ),
+      );
+    }
   }
 
   void setPillAlertVolume(AlertVolume volume) {

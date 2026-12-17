@@ -1,9 +1,9 @@
-# Rafiq — Non-Pharmacological Recommendation System (Voice AI) From-Scratch Guide
+﻿# Rafiq — Non-Pharmacological Recommendation System (Voice AI) From-Scratch Guide
 
-> **Dataset:** Kaggle [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset)  
+> **Knowledge Sources (Dual Engine):** Trusted **MedlinePlus RAG** (`pgvector`, 30,196 medical cards in AI's isolated read-only store — zero access to Node's 21-table PostgreSQL) **AND** Kaggle [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) for structured non-pharmacological precautions.  
 > **UI Surface:** **Voice Assistant (`اسأل مساعدك`) chat only** — elder speaks symptoms in Arabic or English and receives a clinically safe **Non-Pharmacological Precaution Card** inside the chat (no separate screen required).  
 > **Estimated Time:** **2–3 days (~12–16 hours)** end-to-end.  
-> **Database Changes Needed?** **Zero** — uses the existing `VoiceInteraction` log table in PostgreSQL.
+> **Database Changes Needed?** **Zero** — uses the existing `VoiceInteraction` log table in Node's PostgreSQL (AI's `pgvector` MedlinePlus cards sit in its own isolated read-only vector DB/schema).
 
 ---
 
@@ -17,8 +17,10 @@ Older adults frequently tell Rafiq how they feel in everyday Egyptian Arabic:
 Instead of giving a generic chat reply — or dangerously prescribing medication — Rafiq runs a **3-Stage Safe Non-Pharmacological Recommendation Pipeline**:
 
 1. **Stage 1 — Red-Flag Emergency Gate (`< 800 ms`):** Checks high-severity symptoms (`chest_pain`, `breathlessness`, `coma`, `weakness_of_one_body_side`, `altered_sensorium`, fainting, severe dizziness). If detected, **stop immediately** and return `intent: "EMERGENCY"` so the Flutter app opens `EmergencyScreen` (SOS + Call 123).
-2. **Stage 2 — Dataset-Backed Symptom Matching (`itachi9604` Kaggle Dataset):** Maps the elder's spoken Arabic/English symptoms to the dataset's canonical symptom vocabulary (~132 symptoms), scores candidate conditions using the Kaggle dataset (`dataset.csv` + `Symptom-severity.csv`), and retrieves `Precaution_1..4` from `symptom_precaution.csv`.
-3. **Stage 3 — Non-Pharmacological Safety Filter + Arabic Warm Formatting:** Strips any drug/prescription language, translates and formats the 3–4 non-drug comfort precautions into warm, clear Arabic (rest, hydration, posture, avoiding triggers, checking vitals, consulting the doctor), attaches a mandatory medical disclaimer, and returns a structured **`SYMPTOM_GUIDANCE`** card to `VoiceAssistantScreen`.
+2. **Stage 2 — Dual Knowledge Retrieval (`Kaggle Dataset` + `MedlinePlus RAG`):**
+   - **Kaggle `itachi9604` Dataset** (`dataset.csv`, `Symptom-severity.csv`, `symptom_precaution.csv`): Maps the elder's spoken Arabic/English symptoms to the ~132 canonical symptom tokens and retrieves `Precaution_1..4` cleanly as structured comfort steps.
+   - **MedlinePlus RAG (`pgvector`, 30,196 cards):** Grounds explanatory self-care context and medical citations in verified NIH/MedlinePlus summaries stored in AI's own isolated read-only vector schema (never touching Node's 21-table PostgreSQL DB).
+3. **Stage 3 — Non-Pharmacological Safety Filter + Arabic Warm Formatting:** Strips any drug/prescription language, formats the 3–4 non-drug comfort precautions into warm, clear Arabic (rest, hydration, posture, avoiding triggers, checking vitals, consulting the doctor), attaches citations and a mandatory medical disclaimer, and returns a structured **`SYMPTOM_GUIDANCE`** card to `VoiceAssistantScreen`.
 
 ### Clinical Safety Boundary (`OS-1` & `NFR-7`)
 
@@ -68,12 +70,12 @@ Download the 4 CSV files from [https://www.kaggle.com/datasets/itachi9604/diseas
 #### Request JSON
 ```json
 {
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "transcript": "عندي صداع ودوخة خفيفة من الصبح",
   "extracted_symptoms": ["headache", "dizziness"],
   "language": "ar",
   "elder_context": {
-    "first_name": "حسن",
+    "first_name": "نادية",
     "chronic_conditions": ["ضغط الدم", "السكري من النوع الثاني"],
     "treating_doctor_name": "د. كريم منصور"
   }
@@ -157,7 +159,7 @@ When `POST /ai/process-voice` handles a symptom utterance, it returns the standa
     "show_call_family_cta": true,
     "show_nearby_hospital_cta": true
   },
-  "response_text": "سلامتك يا حسن! إليك بعض الخطوات البسيطة وغير الدوائية لراحتك الآن: استرح في مكان هادئ، اشرب كوب ماء ببطء، وتواصل مع طبيبك إذا استمرت الأعراض.",
+  "response_text": "سلامتك يا حجة نادية! إليك بعض الخطوات البسيطة وغير الدوائية لراحتك الآن: استرح في مكان هادئ، اشرب كوب ماء ببطء، وتواصل مع طبيبك إذا استمرت الأعراض.",
   "dose_logged": false,
   "next_dose_time": null,
   "audio_url": "https://ai.rafiq-care.com/audio/tts_sym_441a.mp3"

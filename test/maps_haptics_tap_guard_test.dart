@@ -8,11 +8,15 @@ import 'package:elderlyassistant/core/services/vibration_service.dart';
 import 'package:elderlyassistant/core/utils/validators.dart';
 import 'package:elderlyassistant/core/widgets/rafiq_frosted_widgets.dart';
 import 'package:elderlyassistant/core/widgets/safe_tap.dart';
+import 'package:elderlyassistant/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:elderlyassistant/features/auth/presentation/screens/register_screen.dart';
 import 'package:elderlyassistant/features/auth/presentation/screens/verify_code_screen.dart';
+import 'package:elderlyassistant/features/family/presentation/cubit/family_cubits.dart';
+import 'package:elderlyassistant/features/family/presentation/screens/safe_location_screen.dart';
 import 'package:elderlyassistant/features/healthcare/presentation/screens/hospitals_screen.dart';
 import 'package:elderlyassistant/features/way_home/presentation/screens/way_home_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -195,32 +199,32 @@ void main() {
       'RafiqMapView builds GoogleMap Marker, Polyline, and Circle objects',
       () {
         const mapWidget = RafiqMapView(
-          center: GeoPoint.heliopolisHome,
+          center: GeoPoint.agamiHome,
           markers: [
             RafiqMapMarker(
               id: 'home',
-              point: GeoPoint.heliopolisHome,
+              point: GeoPoint.agamiHome,
               title: 'المنزل',
               isHome: true,
             ),
             RafiqMapMarker(
               id: 'elder',
-              point: GeoPoint.heliopolisWalkStart,
-              title: 'حسن',
+              point: GeoPoint.agamiWalkStart,
+              title: 'نادية',
               isElder: true,
             ),
           ],
           routes: [
             RafiqMapRoute(
               id: 'walk_route',
-              points: [GeoPoint.heliopolisWalkStart, GeoPoint.heliopolisHome],
+              points: [GeoPoint.agamiWalkStart, GeoPoint.agamiHome],
               color: Colors.blue,
             ),
           ],
           zones: [
             RafiqMapZone(
               id: 'safe_zone',
-              center: GeoPoint.heliopolisHome,
+              center: GeoPoint.agamiHome,
               radiusMeters: 150,
               strokeColor: Colors.green,
               fillColor: Colors.greenAccent,
@@ -238,7 +242,7 @@ void main() {
               .firstWhere((m) => m.markerId.value == 'home')
               .position
               .latitude,
-          closeTo(30.0886, 0.0001),
+          closeTo(31.0950, 0.0001),
         );
         expect(polylines.single.points.length, equals(2));
         expect(circles.single.radius, equals(150.0));
@@ -267,7 +271,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(RafiqMapView), findsOneWidget);
-        expect(find.text('مستشفى الأمل'), findsOneWidget);
+        expect(find.text('مستشفى العجمي النموذجي'), findsOneWidget);
       },
     );
 
@@ -304,6 +308,134 @@ void main() {
 
         expect(find.byType(VerifyCodeScreen), findsOneWidget);
         expect(find.text('تأكيد رقم الهاتف'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'POSITIVE: RafiqMapView emits onTapLatLng and SafeLocationScreen GPS button updates home coordinates without overwriting AuthCubit.homeAddress',
+      (tester) async {
+        GeoPoint? tappedPoint;
+        await tester.pumpWidget(
+          RafiqAppProviders(
+            child: MaterialApp(
+              home: Scaffold(
+                body: RafiqMapView(
+                  center: GeoPoint.agamiHome,
+                  showMyLocationDot: true,
+                  onTapLatLng: (pt) => tappedPoint = pt,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(RafiqMapView));
+        await tester.pumpAndSettle();
+        expect(tappedPoint, isNotNull);
+
+        await tester.pumpWidget(
+          RafiqAppProviders(
+            locationService: LocationService(
+              positionProvider: () async => const GeoPoint(31.1122, 29.7788),
+            ),
+            child: const MyApp(homeOverride: SafeLocationScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final authCubit = BlocProvider.of<AuthCubit>(
+          tester.element(find.byType(SafeLocationScreen)),
+        );
+        final originalAuthAddress = authCubit.state.homeAddress;
+
+        final gpsBtn = find.byKey(const Key('use_current_gps_home_btn'));
+        await tester.ensureVisible(gpsBtn);
+        await tester.tap(gpsBtn);
+        await tester.pumpAndSettle();
+
+        final zoneCubit = BlocProvider.of<SafeZoneCubit>(
+          tester.element(find.byType(SafeLocationScreen)),
+        );
+        final updated = zoneCubit.zoneFor('elder_nadia');
+        expect(updated.centerLat, closeTo(31.1122, 0.0001));
+        expect(updated.centerLng, closeTo(29.7788, 0.0001));
+        expect(authCubit.state.homeAddress, equals(originalAuthAddress));
+      },
+    );
+
+    testWidgets(
+      'NEGATIVE: SafeLocationScreen GPS button preserves fallback coordinates cleanly when LocationService returns null',
+      (tester) async {
+        await tester.pumpWidget(
+          RafiqAppProviders(
+            locationService: LocationService(positionProvider: () async => null),
+            child: const MyApp(homeOverride: SafeLocationScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final zoneCubit = BlocProvider.of<SafeZoneCubit>(
+          tester.element(find.byType(SafeLocationScreen)),
+        );
+        final before = zoneCubit.zoneFor('elder_nadia');
+
+        final gpsBtn = find.byKey(const Key('use_current_gps_home_btn'));
+        await tester.ensureVisible(gpsBtn);
+        await tester.tap(gpsBtn);
+        await tester.pumpAndSettle();
+
+        final after = zoneCubit.zoneFor('elder_nadia');
+        expect(after.centerLat, equals(before.centerLat));
+        expect(after.centerLng, equals(before.centerLng));
+      },
+    );
+
+    test(
+      'POSITIVE & NEGATIVE: RafiqMapView builds OpenStreetMap Marker/Polyline/CircleMarker objects cleanly and skips <2-point routes',
+      () {
+        const mapWidget = RafiqMapView(
+          center: GeoPoint.agamiHome,
+          markers: [
+            RafiqMapMarker(
+              id: 'home',
+              point: GeoPoint.agamiHome,
+              title: 'المنزل',
+              isHome: true,
+            ),
+          ],
+          routes: [
+            RafiqMapRoute(
+              id: 'valid_walk',
+              points: [GeoPoint.agamiWalkStart, GeoPoint.agamiHome],
+              color: Colors.blue,
+            ),
+            RafiqMapRoute(
+              id: 'invalid_single_point',
+              points: [GeoPoint.agamiHome],
+              color: Colors.red,
+            ),
+          ],
+          zones: [
+            RafiqMapZone(
+              id: 'zone_1',
+              center: GeoPoint.agamiHome,
+              radiusMeters: 150,
+            ),
+          ],
+        );
+
+        final osmMarkers = mapWidget.buildOsmMarkers();
+        final osmPolylines = mapWidget.buildOsmPolylines();
+        final osmCircles = mapWidget.buildOsmCircles();
+
+        expect(osmMarkers.length, equals(1));
+        expect(osmMarkers.single.point.latitude, closeTo(31.0950, 0.0001));
+        // Negative assertion: <2-point route is excluded cleanly
+        expect(osmPolylines.length, equals(1));
+        expect(osmPolylines.single.points.length, equals(2));
+        expect(osmCircles.single.radius, equals(150.0));
+        expect(osmCircles.single.useRadiusInMeter, isTrue);
       },
     );
   });

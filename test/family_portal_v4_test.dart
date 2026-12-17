@@ -9,10 +9,13 @@ import 'package:elderlyassistant/features/family/presentation/cubit/family_cubit
 import 'package:elderlyassistant/features/family/presentation/screens/family_active_sos_screen.dart';
 import 'package:elderlyassistant/features/family/presentation/screens/family_incoming_sos_screen.dart';
 import 'package:elderlyassistant/features/family/presentation/screens/family_linking_screen.dart';
+import 'package:elderlyassistant/features/family/presentation/screens/family_saved_hospitals_screen.dart';
 import 'package:elderlyassistant/features/family/presentation/screens/family_visits_list_screen.dart';
 import 'package:elderlyassistant/features/family/presentation/screens/safe_location_screen.dart';
 import 'package:elderlyassistant/features/family/presentation/screens/senior_medical_card_screen.dart';
 import 'package:elderlyassistant/features/family/presentation/screens/weekly_report_screen.dart';
+import 'package:elderlyassistant/features/healthcare/data/repositories/healthcare_repository_impl.dart';
+import 'package:elderlyassistant/features/healthcare/domain/entities/hospital_entity.dart';
 import 'package:elderlyassistant/features/healthcare/presentation/cubit/healthcare_cubits.dart';
 import 'package:elderlyassistant/features/medications/data/repositories/medication_repository_impl.dart';
 import 'package:elderlyassistant/features/medications/domain/entities/reminder_entity.dart';
@@ -107,30 +110,30 @@ void main() {
         final safeZoneCubit = SafeZoneCubit(repository: repo);
         final requestsCubit = CaregiverRequestsCubit(repository: repo);
 
-        expect(selectedCubit.state.activeElder.name, equals('حسن إبراهيم'));
+        expect(selectedCubit.state.activeElder.name, equals('الحجة نادية سعيد'));
         selectedCubit.selectElder('elder_kamal');
         expect(selectedCubit.state.activeElder.name, equals('كمال فاروق'));
 
-        final hassanCard = medicalCubit.profileFor('elder_hassan');
-        medicalCubit.updateProfile(hassanCard.copyWith(bloodType: 'AB+'));
+        final nadiaCard = medicalCubit.profileFor('elder_nadia');
+        medicalCubit.updateProfile(nadiaCard.copyWith(bloodType: 'AB+'));
         expect(
-          medicalCubit.profileFor('elder_hassan').bloodType,
+          medicalCubit.profileFor('elder_nadia').bloodType,
           equals('AB+'),
         );
 
-        final zone = safeZoneCubit.zoneFor('elder_hassan');
+        final zone = safeZoneCubit.zoneFor('elder_nadia');
         safeZoneCubit.updateSafeZone(
           zone.copyWith(
-            homeAddress: '90 شارع النزهة، مصر الجديدة',
+            homeAddress: '24 شارع البيطاش، العجمي',
             radiusMeters: 250,
           ),
         );
-        expect(safeZoneCubit.zoneFor('elder_hassan').radiusMeters, equals(250));
+        expect(safeZoneCubit.zoneFor('elder_nadia').radiusMeters, equals(250));
         expect(
           repo.linkedElders
-              .firstWhere((e) => e.elderId == 'elder_hassan')
+              .firstWhere((e) => e.elderId == 'elder_nadia')
               .homeAddress,
-          equals('90 شارع النزهة، مصر الجديدة'),
+          equals('24 شارع البيطاش، العجمي'),
         );
 
         final req = requestsCubit.submitLinkRequest(
@@ -209,6 +212,92 @@ void main() {
           tester.element(find.byType(FamilyLinkingScreen)),
         ).state;
         expect(visits, isNotEmpty);
+      },
+    );
+
+    test(
+      'Caregiver private SavedHospitals CRUD updates elder list and isolates per elderId',
+      () async {
+        final repo = HealthcareRepositoryImpl();
+        final cubit = HospitalsCubit(repository: repo);
+
+        final initialCount = cubit.state.length;
+        expect(initialCount, equals(3));
+
+        // Positive: Caregiver adds a private hospital with coordinates & phone for elder_nadia
+        cubit.addHospital(
+          const HospitalEntity(
+            providerId: 'hosp_dar_alfouad',
+            elderId: 'elder_nadia',
+            addedByCaregiverName: 'فاطمة حسن',
+            name: 'مستشفى دار الفؤاد',
+            type: 'القلب والطوارئ',
+            address: 'طريق النصر، مدينة نصر',
+            distanceKm: 4.5,
+            estimatedMinutes: 11,
+            latitude: 30.0715,
+            longitude: 31.3412,
+            specialties: ['عيادة القلب'],
+            phone: '+20 2 16370',
+          ),
+        );
+        expect(cubit.state.length, equals(initialCount + 1));
+        expect(
+          cubit.state.first.name,
+          equals('مستشفى دار الفؤاد'),
+        );
+
+        // Positive: Caregiver edits hospital phone & coordinates
+        cubit.updateHospital(
+          cubit.state.first.copyWith(phone: '+20 2 2419 9999', latitude: 30.0801),
+        );
+        expect(cubit.state.first.phone, equals('+20 2 2419 9999'));
+        expect(cubit.state.first.latitude, equals(30.0801));
+
+        // Negative / Isolation check: filtering for elder_kamal does NOT expose elder_nadia's private hospitals!
+        cubit.filter(elderId: 'elder_kamal');
+        expect(cubit.state, isEmpty);
+
+        // Reset to elder_nadia and delete the newly added hospital
+        cubit.filter(elderId: 'elder_nadia');
+        expect(cubit.state.length, equals(initialCount + 1));
+        cubit.deleteHospital('hosp_dar_alfouad');
+        expect(cubit.state.length, equals(initialCount));
+
+        await cubit.close();
+        repo.dispose();
+      },
+    );
+
+    testWidgets(
+      'FamilySavedHospitalsScreen lets caregiver add a private hospital that syncs to HospitalsCubit',
+      (tester) async {
+        await tester.pumpWidget(
+          const RafiqAppProviders(
+            child: MyApp(homeOverride: FamilySavedHospitalsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('المستشفيات المسجّلة'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('open_add_hospital_sheet_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('caregiver_hosp_name_field')),
+          'مركز القلب التخصصي',
+        );
+        await tester.enterText(
+          find.byKey(const Key('caregiver_hosp_phone_field')),
+          '0224159900',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('caregiver_save_hospital_btn')),
+        );
+        await tester.tap(find.byKey(const Key('caregiver_save_hospital_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('مركز القلب التخصصي'), findsOneWidget);
       },
     );
   });

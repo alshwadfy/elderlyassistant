@@ -158,7 +158,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     decoration: InputDecoration(
                       hintText: _selectedRole == UserRole.family
-                          ? (l10n.isArabic ? 'فاطمة أحمد' : 'Fatima Ahmed')
+                          ? (l10n.isArabic ? 'فاطمة حسن' : 'Fatima Hassan')
                           : l10n.fullNameHint,
                       prefixIcon: Icon(
                         Icons.person_outline_rounded,

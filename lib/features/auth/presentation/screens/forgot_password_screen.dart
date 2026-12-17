@@ -55,6 +55,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       unawaited(context.read<VibrationService>().confirm());
     } catch (_) {}
     setState(() => _sent = true);
+    await SafeNavigator.push(
+      context,
+      const VerifyCodeScreen(isPasswordReset: true),
+    );
   }
 
   @override
@@ -133,8 +137,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       padding: const EdgeInsets.all(14),
                       backgroundColor: c.successSurface,
                       borderColor: c.successBorder,
-                      onTap: () =>
-                          SafeNavigator.push(context, const VerifyCodeScreen()),
+                      onTap: () => SafeNavigator.push(
+                        context,
+                        const VerifyCodeScreen(isPasswordReset: true),
+                      ),
                       child: Row(
                         children: [
                           Icon(Icons.sms_outlined, color: c.success),

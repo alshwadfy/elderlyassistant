@@ -21,8 +21,8 @@ void main() {
         final initialLen = cubit.state.length;
         final added = ReminderEntity(
           reminderId: 'rem_test',
-          elderId: 'elder_hassan',
-          elderName: 'حسن إبراهيم',
+          elderId: 'elder_nadia',
+          elderName: 'الحجة نادية سعيد',
           type: ReminderType.medication,
           title: 'دواء تجريبي',
           scheduledTime: DateTime(2026, 10, 23, 21, 0),
@@ -126,8 +126,8 @@ void main() {
     test('REGRESSION P1: daysRemaining reaches 0 once course finishes', () {
       final med = ReminderEntity(
         reminderId: 'rem_course',
-        elderId: 'elder_hassan',
-        elderName: 'حسن إبراهيم',
+        elderId: 'elder_nadia',
+        elderName: 'الحجة نادية سعيد',
         type: ReminderType.medication,
         title: 'مضاد حيوي',
         scheduledTime: DateTime(2026, 10, 1, 9, 0),

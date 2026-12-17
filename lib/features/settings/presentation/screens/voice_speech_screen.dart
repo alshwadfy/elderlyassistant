@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
+import '../../../../core/services/tts_service.dart';
 import '../../../../core/theme/rafiq_colors.dart';
 import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
+import '../../../../core/widgets/safe_tap.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
 import '../../domain/entities/app_settings.dart';
@@ -122,10 +126,18 @@ class VoiceSpeechScreen extends StatelessWidget {
                           height: 52,
                           child: OutlinedButton.icon(
                             onPressed: () {
+                              final sampleText = l10n.elderGreeting(firstName);
+                              unawaited(
+                                TtsService.of(context).speak(
+                                  sampleText,
+                                  isArabic: l10n.isArabic,
+                                  speechRate: settings.numericSpeechRate,
+                                ),
+                              );
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    '🔊 ${settings.voicePersonaLabel(isArabic: l10n.isArabic)} (${settings.speechSpeedLabel(isArabic: l10n.isArabic)}): ${l10n.elderGreeting(firstName)}',
+                                    '🔊 ${settings.voicePersonaLabel(isArabic: l10n.isArabic)} (${settings.speechSpeedLabel(isArabic: l10n.isArabic)}): $sampleText',
                                   ),
                                 ),
                               );
@@ -142,11 +154,8 @@ class VoiceSpeechScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   RafiqEmergencyButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const EmergencyScreen(),
-                      ),
-                    ),
+                    onPressed: () =>
+                        SafeNavigator.push(context, const EmergencyScreen()),
                   ),
                 ],
               ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
@@ -9,11 +10,13 @@ import '../../../../core/widgets/rafiq_emergency_bar.dart';
 import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../../../../core/widgets/safe_tap.dart';
+import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/presentation/screens/emergency_screen.dart';
 import '../../domain/entities/caregiver_request_entity.dart';
 import '../../domain/entities/emergency_contact_entity.dart';
 import '../cubit/family_cubits.dart';
 import 'add_edit_contact_screen.dart';
+import 'revoke_caregiver_screen.dart';
 
 /// Elder's My Family (`عائلتي`) matching Figma `10_elder_family.png`:
 /// Caregiver Link Consent Card (`طارق حسن`) + Priority Family Contacts (`1 فاطمة · 2 طارق · 3 منى`) + Add Contact CTA.
@@ -27,6 +30,9 @@ class ElderFamilyScreen extends StatelessWidget {
     final contacts = context.watch<FamilyContactsCubit>().state;
     final requests = context.watch<CaregiverRequestsCubit>().state;
     final requestsCubit = context.read<CaregiverRequestsCubit>();
+    final pairingCode = context.select<AuthCubit, String>(
+      (b) => b.state.pairingCode,
+    );
 
     return RafiqMeshScaffold(
       body: Column(
@@ -43,6 +49,66 @@ class ElderFamilyScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (pairingCode.isNotEmpty) ...[
+                    RafiqFrostedCard(
+                      padding: const EdgeInsets.all(14),
+                      borderColor: c.primary.withValues(alpha: 0.4),
+                      child: Row(
+                        children: [
+                          Icon(Icons.qr_code_2_rounded, color: c.primary, size: 28),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.isArabic
+                                      ? 'كود ربط العائلة (أعطه لأسرتك)'
+                                      : 'Family Pairing Code (Share with family)',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  pairingCode,
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: pairingCode),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    l10n.isArabic
+                                        ? 'تم نسخ كود الربط ($pairingCode)'
+                                        : 'Pairing code copied ($pairingCode)',
+                                  ),
+                                ),
+                              );
+                            },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(84, 48),
+                              shape: const StadiumBorder(),
+                            ),
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            label: Text(l10n.isArabic ? 'نسخ' : 'Copy'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Text(
                     '${l10n.digits(contacts.length)} ${l10n.elderFamilySub}',
                     style: TextStyle(
@@ -177,6 +243,10 @@ class ElderFamilyScreen extends StatelessWidget {
                         context,
                         AddEditContactScreen(existingContact: contact),
                       ),
+                      onRevoke: () => SafeNavigator.push(
+                        context,
+                        RevokeCaregiverScreen(contact: contact),
+                      ),
                     ),
 
                   const SizedBox(height: 6),
@@ -209,12 +279,14 @@ class _FamilyPriorityCard extends StatelessWidget {
     required this.priorityLabel,
     required this.onCall,
     required this.onEdit,
+    required this.onRevoke,
   });
 
   final EmergencyContactEntity contact;
   final String priorityLabel;
   final VoidCallback onCall;
   final VoidCallback onEdit;
+  final VoidCallback onRevoke;
 
   @override
   Widget build(BuildContext context) {
@@ -284,6 +356,21 @@ class _FamilyPriorityCard extends StatelessWidget {
                     icon: Icon(Icons.edit_outlined, size: 18, color: c.primary),
                     label: Text(l10n.editBtn),
                   ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 48,
+                width: 48,
+                child: IconButton.outlined(
+                  key: Key('revoke_caregiver_${contact.contactId}'),
+                  tooltip: l10n.isArabic ? 'إلغاء الربط' : 'Revoke',
+                  onPressed: onRevoke,
+                  style: IconButton.styleFrom(
+                    side: BorderSide(color: c.emergencyBorder),
+                    foregroundColor: c.emergency,
+                  ),
+                  icon: const Icon(Icons.link_off_rounded, size: 20),
                 ),
               ),
             ],

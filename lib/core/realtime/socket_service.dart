@@ -17,11 +17,19 @@ enum SocketConnectionState {
 
 /// Shared Socket.io connection manager for real-time Elder <-> Family events.
 class SocketService {
-  SocketService({this.serverUrl = ''});
+  SocketService({
+    this.serverUrl = '',
+    String? Function()? authTokenProvider,
+  }) : _authTokenProvider = authTokenProvider;
 
   final String serverUrl;
+  String? Function()? _authTokenProvider;
   io.Socket? _socket;
   bool _isDisposed = false;
+
+  void bindAuthTokenProvider(String? Function() provider) {
+    _authTokenProvider = provider;
+  }
 
   final StreamController<SocketConnectionState> _connectionStateController =
       StreamController<SocketConnectionState>.broadcast();
@@ -37,6 +45,18 @@ class SocketService {
       StreamController<ReminderSyncedEvent>.broadcast();
   final StreamController<VisitPlanSyncedEvent> _visitPlanSyncedController =
       StreamController<VisitPlanSyncedEvent>.broadcast();
+  final StreamController<ReminderRemovedEvent> _reminderRemovedController =
+      StreamController<ReminderRemovedEvent>.broadcast();
+  final StreamController<LowStockAlertEvent> _lowStockAlertController =
+      StreamController<LowStockAlertEvent>.broadcast();
+  final StreamController<SavedHospitalsSyncedEvent>
+  _savedHospitalsSyncedController =
+      StreamController<SavedHospitalsSyncedEvent>.broadcast();
+  final StreamController<EmergencyLifecycleEvent>
+  _emergencyLifecycleController =
+      StreamController<EmergencyLifecycleEvent>.broadcast();
+  final StreamController<LinkRequestSocketEvent> _linkRequestController =
+      StreamController<LinkRequestSocketEvent>.broadcast();
 
   Stream<SocketConnectionState> get connectionStateStream =>
       _connectionStateController.stream;
@@ -52,6 +72,16 @@ class SocketService {
       _reminderSyncedController.stream;
   Stream<VisitPlanSyncedEvent> get visitPlanSyncedStream =>
       _visitPlanSyncedController.stream;
+  Stream<ReminderRemovedEvent> get reminderRemovedStream =>
+      _reminderRemovedController.stream;
+  Stream<LowStockAlertEvent> get lowStockAlertStream =>
+      _lowStockAlertController.stream;
+  Stream<SavedHospitalsSyncedEvent> get savedHospitalsSyncedStream =>
+      _savedHospitalsSyncedController.stream;
+  Stream<EmergencyLifecycleEvent> get emergencyLifecycleStream =>
+      _emergencyLifecycleController.stream;
+  Stream<LinkRequestSocketEvent> get linkRequestStream =>
+      _linkRequestController.stream;
 
   SocketConnectionState _currentState = SocketConnectionState.idle;
   SocketConnectionState get currentState => _currentState;
@@ -70,16 +100,20 @@ class SocketService {
 
     _updateState(SocketConnectionState.connecting);
 
-    final socket = io.io(
-      serverUrl,
-      io.OptionBuilder()
-          .setTransports(['websocket', 'polling'])
-          .enableAutoConnect()
-          .enableReconnection()
-          .setReconnectionAttempts(5)
-          .setReconnectionDelay(2000)
-          .build(),
-    );
+    final token = _authTokenProvider?.call();
+    final builder = io.OptionBuilder()
+        .setTransports(['websocket', 'polling'])
+        .enableAutoConnect()
+        .enableReconnection()
+        .setReconnectionDelay(2000)
+        .setReconnectionDelayMax(15000);
+    if (token != null && token.isNotEmpty) {
+      builder
+        ..setAuth({'token': token})
+        ..setExtraHeaders({'Authorization': 'Bearer $token'});
+    }
+
+    final socket = io.io(serverUrl, builder.build());
     _socket = socket;
 
     socket.onConnect((_) => _updateState(SocketConnectionState.connected));
@@ -95,25 +129,79 @@ class SocketService {
     socket.on('connection_ack', (data) {
       _safeAdd(_connectionAckController, data, ConnectionAck.fromJson);
     });
-
     socket.on('elder_status_update', (data) {
       _safeAdd(_elderStatusController, data, ElderStatusUpdate.fromJson);
     });
-
     socket.on('alert_triggered', (data) {
       _safeAdd(_alertTriggeredController, data, AlertTriggered.fromJson);
     });
-
     socket.on('emergency_acknowledged', (data) {
       _safeAdd(_emergencyAckController, data, EmergencyAckEvent.fromJson);
     });
-
     socket.on('reminder_synced', (data) {
       _safeAdd(_reminderSyncedController, data, ReminderSyncedEvent.fromJson);
     });
-
     socket.on('visit_plan_synced', (data) {
       _safeAdd(_visitPlanSyncedController, data, VisitPlanSyncedEvent.fromJson);
+    });
+    socket.on('reminder_removed', (data) {
+      _safeAdd(_reminderRemovedController, data, ReminderRemovedEvent.fromJson);
+    });
+    socket.on('low_stock_alert', (data) {
+      _safeAdd(_lowStockAlertController, data, LowStockAlertEvent.fromJson);
+    });
+    socket.on('saved_hospitals_synced', (data) {
+      _safeAdd(
+        _savedHospitalsSyncedController,
+        data,
+        SavedHospitalsSyncedEvent.fromJson,
+      );
+    });
+    socket.on('emergency_escalated', (data) {
+      _safeAdd(
+        _emergencyLifecycleController,
+        data,
+        (j) => EmergencyLifecycleEvent.fromJson(
+          EmergencyLifecycleKind.escalated,
+          j,
+        ),
+      );
+    });
+    socket.on('emergency_cancelled', (data) {
+      _safeAdd(
+        _emergencyLifecycleController,
+        data,
+        (j) => EmergencyLifecycleEvent.fromJson(
+          EmergencyLifecycleKind.cancelled,
+          j,
+        ),
+      );
+    });
+    socket.on('emergency_resolved', (data) {
+      _safeAdd(
+        _emergencyLifecycleController,
+        data,
+        (j) => EmergencyLifecycleEvent.fromJson(
+          EmergencyLifecycleKind.resolved,
+          j,
+        ),
+      );
+    });
+    socket.on('all_contacts_exhausted', (data) {
+      _safeAdd(
+        _emergencyLifecycleController,
+        data,
+        (j) => EmergencyLifecycleEvent.fromJson(
+          EmergencyLifecycleKind.allContactsExhausted,
+          j,
+        ),
+      );
+    });
+    socket.on('link_request_created', (data) {
+      _safeAdd(_linkRequestController, data, LinkRequestSocketEvent.fromJson);
+    });
+    socket.on('link_request_updated', (data) {
+      _safeAdd(_linkRequestController, data, LinkRequestSocketEvent.fromJson);
     });
 
     socket.connect();
@@ -141,6 +229,67 @@ class SocketService {
           _visitPlanSyncedController,
           payload,
           VisitPlanSyncedEvent.fromJson,
+        );
+      case 'reminder_removed':
+        _safeAdd(
+          _reminderRemovedController,
+          payload,
+          ReminderRemovedEvent.fromJson,
+        );
+      case 'low_stock_alert':
+        _safeAdd(
+          _lowStockAlertController,
+          payload,
+          LowStockAlertEvent.fromJson,
+        );
+      case 'saved_hospitals_synced':
+        _safeAdd(
+          _savedHospitalsSyncedController,
+          payload,
+          SavedHospitalsSyncedEvent.fromJson,
+        );
+      case 'emergency_escalated':
+        _safeAdd(
+          _emergencyLifecycleController,
+          payload,
+          (j) => EmergencyLifecycleEvent.fromJson(
+            EmergencyLifecycleKind.escalated,
+            j,
+          ),
+        );
+      case 'emergency_cancelled':
+        _safeAdd(
+          _emergencyLifecycleController,
+          payload,
+          (j) => EmergencyLifecycleEvent.fromJson(
+            EmergencyLifecycleKind.cancelled,
+            j,
+          ),
+        );
+      case 'emergency_resolved':
+        _safeAdd(
+          _emergencyLifecycleController,
+          payload,
+          (j) => EmergencyLifecycleEvent.fromJson(
+            EmergencyLifecycleKind.resolved,
+            j,
+          ),
+        );
+      case 'all_contacts_exhausted':
+        _safeAdd(
+          _emergencyLifecycleController,
+          payload,
+          (j) => EmergencyLifecycleEvent.fromJson(
+            EmergencyLifecycleKind.allContactsExhausted,
+            j,
+          ),
+        );
+      case 'link_request_created':
+      case 'link_request_updated':
+        _safeAdd(
+          _linkRequestController,
+          payload,
+          LinkRequestSocketEvent.fromJson,
         );
     }
   }
@@ -172,6 +321,13 @@ class SocketService {
     connect();
   }
 
+  /// Reconnects with the latest JWT after login, token refresh, or role switch.
+  void reconnectWithToken() {
+    if (_isDisposed || !isConfigured) return;
+    disconnect();
+    connect();
+  }
+
   void _teardownSocket() {
     _socket?.clearListeners();
     _socket?.disconnect();
@@ -196,5 +352,10 @@ class SocketService {
     _connectionAckController.close();
     _reminderSyncedController.close();
     _visitPlanSyncedController.close();
+    _reminderRemovedController.close();
+    _lowStockAlertController.close();
+    _savedHospitalsSyncedController.close();
+    _emergencyLifecycleController.close();
+    _linkRequestController.close();
   }
 }

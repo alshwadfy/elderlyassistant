@@ -15,6 +15,7 @@ import '../../../../core/widgets/safe_tap.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../emergency/domain/entities/emergency_alert_record.dart';
 import '../../../emergency/presentation/bloc/emergency_bloc.dart';
+import '../cubit/family_cubits.dart';
 import 'family_active_sos_screen.dart';
 
 /// Family Incoming SOS Alert (`223:3876` `تنبيه طوارئ وارد`):
@@ -36,14 +37,24 @@ class _FamilyIncomingSosScreenState extends State<FamilyIncomingSosScreen> {
   final TapThrottle _throttle = TapThrottle();
   Timer? _escalationTimer;
   int _secondsLeft = 12;
+  GeoPoint _responderPosition = GeoPoint.caregiverApproachStart;
+  bool _didAckLocally = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        VibrationService.of(context).sosCriticalAlert();
-      }
+      if (!mounted) return;
+      VibrationService.of(context).sosCriticalAlert();
+      unawaited(
+        LocationService.of(context)
+            .getCurrentOrFallback(fallback: GeoPoint.caregiverApproachStart)
+            .then((pos) {
+              if (mounted) {
+                _responderPosition = pos;
+              }
+            }),
+      );
     });
     _escalationTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
@@ -67,12 +78,15 @@ class _FamilyIncomingSosScreenState extends State<FamilyIncomingSosScreen> {
 
   void _acknowledgeAndProceed(BuildContext context) {
     _throttle.run(() {
+      _didAckLocally = true;
       _escalationTimer?.cancel();
       VibrationService.of(context).confirm();
       final caregiverName = context.read<AuthCubit>().state.firstName;
       context.read<FamilyAlertsCubit>().acknowledgeAlert(
         widget.alert.alertId,
         caregiverName,
+        responderLat: _responderPosition.latitude,
+        responderLng: _responderPosition.longitude,
       );
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
@@ -86,8 +100,55 @@ class _FamilyIncomingSosScreenState extends State<FamilyIncomingSosScreen> {
   Widget build(BuildContext context) {
     final c = context.rafiqColors;
     final l10n = context.l10n;
+    final linkedElder = context
+        .watch<LinkedEldersCubit>()
+        .state
+        .where((e) => e.elderId == widget.alert.elderId)
+        .firstOrNull;
+    final elderZone = context.watch<SafeZoneCubit>().zoneFor(
+      widget.alert.elderId,
+    );
+    final sosPoint =
+        (widget.alert.lat != null && widget.alert.lng != null)
+        ? GeoPoint(widget.alert.lat!, widget.alert.lng!)
+        : GeoPoint(elderZone.centerLat, elderZone.centerLng);
+    final elderPhone = (linkedElder?.phone.isNotEmpty ?? false)
+        ? linkedElder!.phone
+        : '0100 123 4567';
 
-    return RafiqMeshScaffold(
+    return BlocListener<FamilyAlertsCubit, List<EmergencyAlertRecord>>(
+      listener: (context, alerts) {
+        if (_didAckLocally) return;
+        final current = alerts
+            .where((a) => a.alertId == widget.alert.alertId)
+            .firstOrNull;
+        if (current == null) return;
+        if (current.status == AlertEscalationStatus.cancelled ||
+            current.status == AlertEscalationStatus.resolved) {
+          _escalationTimer?.cancel();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.isArabic
+                    ? 'تم إلغاء تنبيه الطوارئ — ${widget.alert.elderName} بخير'
+                    : 'Emergency cancelled — ${widget.alert.elderName} is safe',
+              ),
+            ),
+          );
+          Navigator.of(context).maybePop();
+        } else if (current.status == AlertEscalationStatus.acknowledged) {
+          _escalationTimer?.cancel();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.helpRespondedBanner(current.respondedBy ?? 'فرد من العائلة'),
+              ),
+            ),
+          );
+          Navigator.of(context).maybePop();
+        }
+      },
+      child: RafiqMeshScaffold(
       body: Column(
         children: [
           RafiqSkyHeader(
@@ -157,13 +218,13 @@ class _FamilyIncomingSosScreenState extends State<FamilyIncomingSosScreen> {
                   ),
                   const SizedBox(height: 14),
                   RafiqMapView(
-                    center: GeoPoint.heliopolisHome,
+                    center: sosPoint,
                     zoom: 16.0,
                     height: 200,
                     markers: [
                       RafiqMapMarker(
                         id: 'sos_incoming_pin',
-                        point: GeoPoint.heliopolisHome,
+                        point: sosPoint,
                         title: widget.alert.elderName,
                         subtitle: widget.alert.address,
                         color: c.emergency,
@@ -224,13 +285,13 @@ class _FamilyIncomingSosScreenState extends State<FamilyIncomingSosScreen> {
                             onPressed: () {
                               ExternalLauncherService.of(
                                 context,
-                              ).dialPhone('01001234567');
+                              ).dialPhone(elderPhone);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
                                     l10n.callingMsg(
                                       widget.alert.elderName,
-                                      '0100 123 4567',
+                                      elderPhone,
                                     ),
                                   ),
                                 ),
@@ -285,6 +346,7 @@ class _FamilyIncomingSosScreenState extends State<FamilyIncomingSosScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }

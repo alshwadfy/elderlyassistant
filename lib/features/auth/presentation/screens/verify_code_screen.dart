@@ -13,6 +13,7 @@ import '../../../../core/widgets/rafiq_frosted_widgets.dart';
 import '../../../../core/widgets/rafiq_sky_header.dart';
 import '../cubit/auth_cubit.dart';
 import 'permissions_privacy_screen.dart';
+import 'set_new_password_screen.dart';
 
 /// Figma v4 (`223:238`) 6-Digit SMS Phone Verification Screen (`تأكيد رقم الهاتف`).
 ///
@@ -20,7 +21,9 @@ import 'permissions_privacy_screen.dart';
 /// a single accessible `TextField` so paste, screen readers, and widget tests
 /// work reliably without focus-jumping race conditions.
 class VerifyCodeScreen extends StatefulWidget {
-  const VerifyCodeScreen({super.key});
+  const VerifyCodeScreen({super.key, this.isPasswordReset = false});
+
+  final bool isPasswordReset;
 
   @override
   State<VerifyCodeScreen> createState() => _VerifyCodeScreenState();
@@ -70,6 +73,7 @@ class _VerifyCodeScreenState extends State<VerifyCodeScreen> {
     final ok = await context.read<AuthCubit>().verifyCode(
       _codeController.text,
       isArabic: l10n.isArabic,
+      isPasswordReset: widget.isPasswordReset,
     );
     if (!mounted) return;
     if (!ok) {
@@ -82,7 +86,11 @@ class _VerifyCodeScreenState extends State<VerifyCodeScreen> {
       unawaited(context.read<VibrationService>().confirm());
     } catch (_) {}
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const PermissionsPrivacyScreen()),
+      MaterialPageRoute(
+        builder: (_) => widget.isPasswordReset
+            ? const SetNewPasswordScreen()
+            : const PermissionsPrivacyScreen(),
+      ),
     );
   }
 
@@ -264,11 +272,20 @@ class _VerifyCodeScreenState extends State<VerifyCodeScreen> {
                   else
                     Center(
                       child: TextButton.icon(
-                        onPressed: () {
-                          _startResendCountdown();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(l10n.codeResentSnack)),
-                          );
+                        onPressed: () async {
+                          final ok = await context
+                              .read<AuthCubit>()
+                              .resendVerificationCode(
+                                isPasswordReset: widget.isPasswordReset,
+                                isArabic: l10n.isArabic,
+                              );
+                          if (!context.mounted) return;
+                          if (ok) {
+                            _startResendCountdown();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.codeResentSnack)),
+                            );
+                          }
                         },
                         icon: const Icon(Icons.refresh_rounded, size: 18),
                         label: Text(l10n.resendCode),

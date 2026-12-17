@@ -26,6 +26,8 @@ class SocketCubit extends Cubit<SocketConnectionState> {
 
   void retryConnect() => _service.retryConnect();
 
+  void reconnectWithToken() => _service.reconnectWithToken();
+
   @override
   Future<void> close() async {
     await _sub?.cancel();

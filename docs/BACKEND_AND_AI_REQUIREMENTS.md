@@ -2,23 +2,22 @@
 
 > **Target Mobile Client:** Flutter Dual-Role App (`elderlyassistant` — Figma v4 Frosted Glass Redesign)  
 > **Architecture:** Feature-Based Clean Architecture (`flutter_bloc` + `RafiqApiClient` + `SocketService` + `RafiqMapView` + `VibrationService`)  
-> **Status of Mobile App:** UI, state streams, Google Maps polylines/markers/geofences, hardware haptic patterns, hand-tremor double-tap protection, offline fallbacks, and automated tests are **100% implemented** and ready to switch to live endpoints via `--dart-define`.
+> **Status of Mobile App:** UI, state streams, Google Maps polylines/markers, hardware haptic patterns, hand-tremor double-tap protection, offline fallbacks, and automated tests are **100% implemented** and ready to switch to live endpoints via `--dart-define`.
 
 ---
 
 ## 1. Runtime Configuration & Keys Needed by Mobile
 
-The Flutter app reads endpoints and keys at build/run time with zero code edits required:
+The Flutter app talks **strictly to Node.js** (`API_BASE_URL` + `SOCKET_URL`); the FastAPI AI service sits on a private network behind Node (`X-Service-Key`), so `AI_BASE_URL` is removed from mobile builds:
 
 ```bash
 flutter run \
   --dart-define=API_BASE_URL=https://api.rafiq-care.com \
-  --dart-define=AI_BASE_URL=https://ai.rafiq-care.com \
   --dart-define=SOCKET_URL=https://ws.rafiq-care.com \
   --dart-define=GOOGLE_MAPS_API_KEY=<RESTRICTED_MOBILE_MAPS_KEY>
 ```
 
-### Cloud Keys & Infrastructure Needed from Backend / DevOps
+### External API Keys & Infrastructure Needed from Backend / DevOps
 1. **Google Maps Platform API Key(s):**
    - Enable **Maps SDK for Android** (restricted by Android package name + SHA-1 fingerprint; injected via `MAPS_API_KEY` in `android/local.properties` or `GOOGLE_MAPS_API_KEY` env var).
    - Enable **Maps SDK for iOS** (restricted by iOS Bundle Identifier; injected in `ios/Runner/Info.plist` -> `GOOGLE_MAPS_API_KEY`).
@@ -38,10 +37,10 @@ Content-Type: application/json; charset=utf-8
 Accept: application/json
 Authorization: Bearer <access_token>
 Accept-Language: ar   # or "en"
-X-Idempotency-Key: <uuid-v4>   # recommended on POST /log-dose, /emergency/trigger, /reminders
+Idempotency-Key: <uuid-v4>   # (or X-Idempotency-Key) recommended on POST /voice/interact, /log-dose, /emergency/trigger, /reminders
 ```
 
-> **Why `X-Idempotency-Key` Matters:** Although the mobile app enforces a `500ms` hand-tremor tap throttle (`TapThrottle` / `SafeTap`) and in-flight async lock, network retries on flaky 3G/4G connections can still replay `POST` requests. Deduplicating `X-Idempotency-Key` for `60 seconds` in Redis/PostgreSQL prevents duplicate SOS events or double-decrementing pill stock.
+> **Why `Idempotency-Key` Matters:** Although the mobile app enforces a `500ms` hand-tremor tap throttle (`TapThrottle` / `SafeTap`) and in-flight async lock, network retries on flaky 3G/4G connections or offline-queue replays can still replay `POST` requests. Deduplicating `Idempotency-Key` (and `X-Idempotency-Key`) for **`24 hours`** per `user + route` in Redis/PostgreSQL prevents duplicate SOS events or double-decrementing pill stock (`422` if reused with a different body, `409` while still processing).
 
 ### Standard Error Envelope (HTTP `4xx` / `5xx`)
 ```json
@@ -69,7 +68,7 @@ Creates an unverified `ElderUser` or `Caregiver` + `CaregiverAccount` and dispat
 - **Request:**
 ```json
 {
-  "name": "حسن إبراهيم",
+  "name": "الحجة نادية سعيد",
   "phone": "01001234567",
   "password": "plainOrClientHashedMin8Chars",
   "role": "elder"
@@ -79,7 +78,7 @@ Creates an unverified `ElderUser` or `Caregiver` + `CaregiverAccount` and dispat
 - **Response (`201 Created`):**
 ```json
 {
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "phone_masked": "0100 ••• 4567",
   "otp_expires_in_seconds": 300
 }
@@ -101,9 +100,9 @@ Verifies the 6-digit SMS code from `VerifyCodeScreen` (`223:238`).
 {
   "access_token": "eyJhbGciOiJIUzI1NiIs...",
   "refresh_token": "eyJhbGciOiJIUzI1NiIs...",
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "role": "elder",
-  "name": "حسن إبراهيم",
+  "name": "الحجة نادية سعيد",
   "phone": "+201001234567",
   "home_address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
   "pairing_code": "RFQ-4829"
@@ -125,9 +124,9 @@ Already wired directly in `AuthCubit.loginWithPhone()`!
 {
   "access_token": "eyJhbGciOiJIUzI1NiIs...",
   "refresh_token": "eyJhbGciOiJIUzI1NiIs...",
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "role": "elder",
-  "name": "حسن إبراهيم",
+  "name": "الحجة نادية سعيد",
   "phone": "0100 123 4567",
   "home_address": "14 شارع الجلاء، مصر الجديدة، القاهرة"
 }
@@ -136,6 +135,11 @@ Already wired directly in `AuthCubit.loginWithPhone()`!
 #### `POST /api/auth/forgot-password` & `POST /api/auth/reset-password`
 - `forgot-password` body: `{ "phone": "01001234567" }` -> triggers SMS OTP.
 - `reset-password` body: `{ "phone": "01001234567", "reset_token": "...", "new_password": "..." }`.
+
+#### `POST /api/auth/refresh` · `POST /api/auth/logout` & `POST/DELETE /api/devices`
+- `POST /api/auth/refresh`: Rotates expired `access_token` using `refresh_token`.
+- `POST /api/auth/logout`: Revokes active refresh token and unregisters the current device push token.
+- `POST /api/devices` & `DELETE /api/devices/:deviceId`: Registers/removes FCM/APNs tokens (`token`, `platform`: `"android" | "ios"`) required for background SOS & reminder pushes.
 
 #### `POST /api/family/link-request`
 Used by `FamilyLinkingScreen` (`223:4176` `ربط حساب الوالد`). Looks up the elder by `pairing_code` (`RFQ-4829`) **or** `phone` (`01001234567`) and creates a `pending` row in `ElderCaregiverLink`.
@@ -152,7 +156,7 @@ Used by `FamilyLinkingScreen` (`223:4176` `ربط حساب الوالد`). Looks
 ```json
 {
   "request_id": "req_tarek_hassan",
-  "elder_id": "elder_hassan",
+  "elder_id": "elder_nadia",
   "status": "pending",
   "requested_at": "2026-10-23T09:15:00Z"
 }
@@ -168,19 +172,19 @@ Used by Elder's `ElderFamilyScreen` (`موافقة` / `رفض`).
 ### 3.2 Linked Elders, Senior Medical Card & Sharing Permissions
 
 #### `GET /api/family/elders`
-Returns all elders linked to the authenticated caregiver (powers the top switcher `حسن إبراهيم | كمال فاروق` on `FamilyOverviewScreen`).
+Returns all elders linked to the authenticated caregiver (powers the top switcher `الحجة نادية سعيد | كمال فاروق` on `FamilyOverviewScreen`).
 ```json
 {
   "elders": [
     {
-      "elder_id": "elder_hassan",
-      "name": "حسن إبراهيم",
-      "age": 78,
-      "relation_ar": "الأب",
-      "relation_en": "Father",
+      "elder_id": "elder_nadia",
+      "name": "الحجة نادية سعيد",
+      "age": 69,
+      "relation_ar": "الأم",
+      "relation_en": "Mother",
       "conditions_ar": "ارتفاع ضغط الدم · السكري",
       "conditions_en": "Hypertension · Diabetes",
-      "initials": "ح.إ",
+      "initials": "ن.س",
       "home_address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
       "phone": "0100 123 4567",
       "pairing_code": "RFQ-4829"
@@ -194,7 +198,7 @@ Powers `SeniorMedicalCardScreen` (`223:4587`) and `EditSeniorMedicalCardScreen` 
 - **Payload (`GET` & `PUT`):**
 ```json
 {
-  "elder_id": "elder_hassan",
+  "elder_id": "elder_nadia",
   "blood_type": "O+",
   "allergies": ["البنسلين (Penicillin)"],
   "chronic_conditions": ["السكري من النوع الثاني", "ارتفاع ضغط الدم"],
@@ -203,7 +207,7 @@ Powers `SeniorMedicalCardScreen` (`223:4587`) and `EditSeniorMedicalCardScreen` 
   "doctor_phone": "+20 100 456 7890",
   "emergency_notes": "يحمل جهاز قياس سكر منزلي.",
   "updated_at": "2026-10-23T10:30:00Z",
-  "updated_by_name": "فاطمة أحمد"
+  "updated_by_name": "فاطمة"
 }
 ```
 
@@ -211,7 +215,7 @@ Powers `SeniorMedicalCardScreen` (`223:4587`) and `EditSeniorMedicalCardScreen` 
 Powers `FamilyPortalCircleScreen` (`223:3924`) & `FamilyAccountSettingsScreen` (`223:4636`).
 ```json
 {
-  "elder_id": "elder_hassan",
+  "elder_id": "elder_nadia",
   "share_missed_meds": true,
   "share_sos_alerts": true,
   "share_location": true,
@@ -226,15 +230,15 @@ Powers `FamilyPortalCircleScreen` (`223:3924`) & `FamilyAccountSettingsScreen` (
 
 > **Schema Note:** Please add `remaining_pills INTEGER NULL` and `logged_by VARCHAR(32) NULL` (`'elder' | 'familyAssisted'`), `logged_by_name VARCHAR(120) NULL` to the `Reminder` (or daily dose log) table to support Figma v4's Low-Stock Alert (`223:3687`) and Caregiver Assisted Audit Trail!
 
-#### `GET /api/reminders?elder_id=elder_hassan&date=2026-10-23`
+#### `GET /api/reminders?elder_id=elder_nadia&date=2026-10-23`
 Returns `ReminderEntity[]` matching `ReminderEntity.fromJson`:
 ```json
 {
   "reminders": [
     {
       "reminder_id": "rem_metformin_noon",
-      "elder_id": "elder_hassan",
-      "elder_name": "حسن إبراهيم",
+      "elder_id": "elder_nadia",
+      "elder_name": "الحجة نادية سعيد",
       "type": "medication",
       "title": "ميتفورمين (حبة السكر)",
       "scheduled_time": "2026-10-23T13:00:00.000Z",
@@ -265,11 +269,11 @@ Already wired in `RafiqApiClient.notifyFamilyDoseLogged()`.
 ```json
 {
   "reminder_id": "rem_metformin_noon",
-  "elder_id": "elder_hassan",
+  "elder_id": "elder_nadia",
   "title": "ميتفورمين (حبة السكر)",
   "status": "completed",
   "logged_by": "elder",
-  "logged_by_name": "حسن إبراهيم",
+  "logged_by_name": "الحجة نادية سعيد",
   "logged_at": "2026-10-23T13:02:11.000Z",
   "notify_family": true
 }
@@ -287,16 +291,16 @@ Already wired in `RafiqApiClient.refillReminderStockRemote()` (triggered by `ت�
 
 ### 3.4 Caregiver-Saved Private Hospitals, Treating Doctors & Visit Plans (`SavedHospital`, `HospitalSpecialty`, `TreatingDoctor` & `VisitPlan`)
 
-> **Strict Privacy & Role Rule:** Both **Saved Hospitals** (`saved_hospital`) and **Treating Doctors** (`treating_doctor`) are **strictly private per elder (`user_id`)** and can be created, edited, or deleted **exclusively by an approved Family Caregiver from the Family Mobile App (`created_by_caregiver_id`)**. They are never published as a public community directory, write actions are disabled on the Read-Only Family Web Portal, and System Administrators (6-tab Admin Dashboard) have **zero access** to hospitals or medical records.
+> **Strict Privacy & Role Rule:** Both **Saved Hospitals** (`saved_hospital`) and **Treating Doctors** (`treating_doctor`) are **strictly private per elder (`user_id`)** and can be created, edited, or deleted **exclusively by an approved Family Caregiver from the Family Mobile App (`created_by_caregiver_id`)**. They are never published as a public community directory, write actions are disabled on the Read-Only Family Web Portal, and System Administrators (4-tab Admin Dashboard) have **zero access** to hospitals or medical records.
 
-#### `GET /api/hospitals/saved?user_id=elder_hassan&lat=30.0886&lng=31.3219&specialty=القلب&q=`
+#### `GET /api/hospitals/saved?user_id=elder_nadia&lat=30.0886&lng=31.3219&specialty=القلب&q=`
 Returns only the private hospitals recorded by approved caregivers for `user_id`, ranked by foreground road distance when coordinates are supplied:
 ```json
 {
   "saved_hospitals": [
     {
       "hospital_id": "hosp_amal",
-      "user_id": "elder_hassan",
+      "user_id": "elder_nadia",
       "created_by_caregiver_id": "caregiver_fatima",
       "name": "مستشفى الأمل",
       "type": "العيادات الخارجية • عام والقلب",
@@ -318,7 +322,7 @@ Returns only the private hospitals recorded by approved caregivers for `user_id`
 - **Request (`POST` / `PUT`):**
 ```json
 {
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "name": "مستشفى الأمل",
   "address": "45 شارع الثورة، مصر الجديدة، القاهرة",
   "phone": "+20 2 2415 0001",
@@ -331,7 +335,7 @@ Returns only the private hospitals recorded by approved caregivers for `user_id`
 ```
 - **Backend Side Effect:** Emits `saved_hospitals_synced` over Socket.io so the Elder's read-only `HospitalsScreen` updates live.
 
-#### `GET /api/appointments?elder_id=elder_hassan`
+#### `GET /api/appointments?elder_id=elder_nadia`
 Returns `upcoming` and `past` `VisitPlanEntity` items.
 
 #### `POST /api/appointments` & `PATCH /api/appointments/:id` & `PATCH /api/appointments/:id/cancel`
@@ -340,8 +344,8 @@ Already wired in `RafiqApiClient` (`createVisitPlanRemote`, `updateVisitPlanRemo
 ```json
 {
   "appointment_id": "visit_amal_hassan",
-  "user_id": "elder_hassan",
-  "elder_name": "حسن إبراهيم",
+  "user_id": "elder_nadia",
+  "elder_name": "الحجة نادية سعيد",
   "provider_id": "hosp_amal",
   "doctor_name": "د. كريم نبيل",
   "doctor_type": "استشاري أمراض القلب",
@@ -354,7 +358,7 @@ Already wired in `RafiqApiClient` (`createVisitPlanRemote`, `updateVisitPlanRemo
   "time_label_ar": "10:00 ص",
   "time_label_en": "10:00 AM",
   "address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
-  "companion_name": "فاطمة أحمد",
+  "companion_name": "فاطمة",
   "companion_relation": "الابنة · المرافق المحدد",
   "companion_phone": "+20 10 1234 5678",
   "family_note": "إحضار نتائج تحليل السكر التراكمي.",
@@ -373,7 +377,7 @@ Already wired in `RafiqApiClient.triggerEmergency()` (called after Elder's 15-se
 - **Request:**
 ```json
 {
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "lat": 30.0886,
   "lng": 31.3219,
   "address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
@@ -391,7 +395,7 @@ Already wired in `RafiqApiClient.triggerEmergency()` (called after Elder's 15-se
 - **Server-Side Escalation Engine (Sequence Diagram 3):**
   1. Fetch `EmergencyContact` rows for `user_id` where `is_emergency_contact = true` ordered by `priority_order ASC` (`1: فاطمة -> 2: طارق -> 3: منى`).
   2. Immediately notify Priority #1 via Socket.io (`alert_triggered`) + critical FCM/APNs push.
-  3. Start a `12-second` response timer per priority tier (`FamilyIncomingSosScreen` `223:3876`). If unacknowledged after 12s, log `"no_answer"` in `EmergencyAction` and escalate to Priority #2, then Priority #3, then mark `all_contacts_exhausted` so UI highlights `الإسعاف 123`.
+  3. Start a sequential response timer per priority tier (`FamilyIncomingSosScreen` `223:3876`). If unacknowledged after the configured window, log `"no_answer"` in `EmergencyAction` and escalate to Priority #2, then Priority #3, then mark `all_contacts_exhausted` so UI highlights `الإسعاف 123`.
 
 #### `PATCH /api/emergency/:eventId`
 Already wired in `RafiqApiClient.updateEmergencyStatus()`.
@@ -408,9 +412,10 @@ Already wired in `RafiqApiClient.updateEmergencyStatus()`.
   *(`status` values: `"cancelled_by_elder"` | `"acknowledged"` | `"resolved"`)*
 - **Race-Condition Guard:** Mobile `EmergencyBloc` guarantees that if the elder cancels while `POST /api/emergency/trigger` is still in flight over slow cellular, mobile immediately sends `PATCH /api/emergency/:eventId` with `"cancelled_by_elder"` as soon as `event_id` returns. Backend must stop all escalation timers immediately upon receiving `"cancelled_by_elder"` or `"acknowledged"`.
 
-#### `PUT /api/elders/:elderId/emergency-contacts/order`
-Powers priority reordering on `FamilyPortalCircleScreen` (`223:3924`).
-- **Request:** `{ "ordered_contact_ids": ["contact_tarek", "contact_fatima", "contact_mona"] }`
+#### `PUT /api/elders/:elderId/emergency-contacts/order` & Emergency CRUD / State Recovery
+- `GET/POST/DELETE /api/elders/:elderId/emergency-contacts`: List, add, or remove priority emergency contacts (`is_emergency_contact`).
+- `PUT /api/elders/:elderId/emergency-contacts/order`: Powers priority reordering on `FamilyPortalCircleScreen` (`223:3924`) — `{ "ordered_contact_ids": ["contact_tarek", "contact_fatima", "contact_mona"] }`.
+- `GET /api/emergency/active` & `GET /api/emergency/:eventId`: Restores active SOS state after Socket.io drops or app restarts (`POST /api/emergency/trigger` also accepts optional `source: "button" | "voice" | "text"` and `ai_event`).
 - **Validation Rule:** Refuse `DELETE` if it would leave `0` contacts with `is_emergency_contact == true` (`409 Conflict`).
 
 ---
@@ -421,7 +426,7 @@ Powers priority reordering on `FamilyPortalCircleScreen` (`223:3924`).
 Powers `SafeLocationScreen` (Caregiver Mobile R/W saved home coordinates — **zero background geofencing**):
 ```json
 {
-  "elder_id": "elder_hassan",
+  "elder_id": "elder_nadia",
   "home_address": "14 شارع الجلاء، مصر الجديدة، القاهرة",
   "home_latitude": 30.0886,
   "home_longitude": 31.3219
@@ -430,7 +435,7 @@ Powers `SafeLocationScreen` (Caregiver Mobile R/W saved home coordinates — **z
 
 #### `POST /api/locations/log`
 - **Privacy Constraint:** Strictly foreground-only (`context`: `"hospital_search"` | `"way_home"` | `"sos"`). Continuous background GPS tracking and safe-zone geofencing are out of scope.
-- **Request:** `{ "user_id": "elder_hassan", "lat": 30.0842, "lng": 31.3185, "context": "way_home" }`
+- **Request:** `{ "user_id": "elder_nadia", "lat": 30.0842, "lng": 31.3185, "context": "way_home" }`
 
 #### `GET /api/way-home/route?origin_lat=30.0842&origin_lng=31.3185&dest_lat=30.0886&dest_lng=31.3219&mode=walking`
 Calls Google Directions API (`language=ar`) on the server and returns simplified senior-friendly walking steps + polyline coordinates for `WayHomeScreen` (`117:1608`) and `FamilyActiveSosScreen` (`223:4511` with `mode=driving`):
@@ -464,7 +469,7 @@ Calls Google Directions API (`language=ar`) on the server and returns simplified
 Already wired in `RafiqApiClient.submitDailyCheckIn()`.
 ```json
 {
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "mood": "happy",
   "took_medicines": true,
   "drank_water": true,
@@ -477,7 +482,7 @@ Already wired in `RafiqApiClient.submitDailyCheckIn()`.
 Powers `WeeklyReportScreen` (`223:4041`) and the `88%` adherence bar chart on `FamilyRemindersScreen` (`223:3687`).
 ```json
 {
-  "elder_id": "elder_hassan",
+  "elder_id": "elder_nadia",
   "adherence_percent": 88,
   "delta_vs_last_week_percent": 4,
   "daily_adherence": [
@@ -492,11 +497,11 @@ Powers `WeeklyReportScreen` (`223:4041`) and the `88%` adherence bar chart on `F
   "hydration_cups_avg": 6,
   "hydration_cups_goal": 8,
   "active_movement_days": 5,
-  "pdf_download_url": "https://api.rafiq-care.com/api/elders/elder_hassan/weekly-report/pdf"
+  "pdf_download_url": "https://api.rafiq-care.com/api/elders/elder_nadia/weekly-report/pdf"
 }
 ```
 
-#### `GET /api/notifications?elder_id=elder_hassan&category=all` & `PATCH /api/notifications/read-all`
+#### `GET /api/notifications?elder_id=elder_nadia&category=all` & `PATCH /api/notifications/read-all`
 Powers `FamilyAlertsScreen` (`223:4237` 4-tab filter: `all | meds | sos | daily`).
 
 ---
@@ -510,20 +515,33 @@ Powers `FamilyAlertsScreen` (`223:4237` 4-tab filter: `all | meds | sos | daily`
 
 | Event Name | Emitted When | Exact JSON Payload Expected by Mobile |
 | :--- | :--- | :--- |
-| `connection_ack` | Socket authenticates & joins rooms | `{ "user_id": "elder_hassan", "room": "elder:elder_hassan", "connected_at": "2026-10-23T09:00:00Z" }` |
-| `alert_triggered` | Elder triggers SOS (`POST /api/emergency/trigger`) | `{ "alert_id": "emg_123", "elder_id": "elder_hassan", "alert_type": "09:45 ص · زر المساعدة في التطبيق", "severity": "critical", "timestamp": "2026-10-23T09:45:00Z" }` |
+| `connection_ack` | Socket authenticates & joins rooms | `{ "user_id": "elder_nadia", "room": "elder:elder_nadia", "connected_at": "2026-10-23T09:00:00Z" }` |
+| `alert_triggered` | Elder triggers SOS (`POST /api/emergency/trigger`) | `{ "alert_id": "emg_123", "elder_id": "elder_nadia", "alert_type": "09:45 ص · زر المساعدة في التطبيق", "severity": "critical", "timestamp": "2026-10-23T09:45:00Z" }` |
 | `emergency_acknowledged` | A family member taps `استجبت — أنا في الطريق` | `{ "event_id": "emg_123", "responder_name": "فاطمة", "acknowledged_at": "2026-10-23T09:45:08Z" }` |
 | `reminder_synced` | Reminder created, updated, refilled, or dose logged | Full `ReminderEntity` JSON object (same schema as `GET /api/reminders` item) |
 | `visit_plan_synced` | Family creates, edits, or cancels a medical visit | Full `VisitPlanEntity` JSON object (same schema as `POST /api/appointments`) |
-| `elder_status_update` | Elder submits check-in, logs dose, or updates safe zone | `{ "elder_id": "elder_hassan", "status": "at_home", "mood": "happy", "updated_at": "2026-10-23T10:15:00Z" }` |
+| `elder_status_update` | Elder submits check-in, logs dose, or updates home address | `{ "elder_id": "elder_nadia", "status": "at_home", "mood": "happy", "updated_at": "2026-10-23T10:15:00Z" }` |
+| `low_stock_alert` | Remaining pill stock drops to `<= 5` | `{ "reminder_id": "rem_1", "elder_id": "elder_nadia", "title": "...", "remaining_pills": 4 }` |
+| `saved_hospitals_synced` | Caregiver adds, edits, or removes a private hospital | `{ "elder_id": "elder_nadia" }` (mobile refetches list) |
+| `reminder_removed` | Caregiver deletes a reminder | `{ "reminder_id": "rem_1", "elder_id": "elder_nadia" }` |
+| `emergency_escalated` / `emergency_cancelled` / `emergency_resolved` / `all_contacts_exhausted` | SOS moves to next priority (`1 -> 2 -> 3`), cancels, resolves, or exhausts family contacts | `{ "event_id": "emg_123", "to_priority": 2, "contact_id": "contact_tarek" }` (or `{ "event_id": "emg_123" }`) |
+| `link_request_created` / `link_request_updated` | Family pairing request created or approved/declined by elder | `{ "request_id": "req_tarek_hassan", "status": "approved" }` |
 
 ---
 
-## 5. AI Team Requirements — FastAPI Voice & NLU Service
+## 5. AI Team Requirements — FastAPI Voice & NLU Service (Frozen Contract)
+
+> **Integration Freeze Rules (`D1`–`D8` & Database Boundary):**
+> - **Mobile -> Node Only (`D1`–`D2`, `D6`):** Flutter calls Node.js (`POST /api/voice/interact`, `POST /api/voice/tts`, `GET/PUT /api/me/voice-settings`); Node authenticates calls to FastAPI over a private network using `X-Service-Key` and owns **all** writes to PostgreSQL (21 BCNF tables). AI's dev SQLite (`nova.db`) is disabled in production (`NOVA_EXECUTION=backend`).
+> - **Text First, Audio Second (`D3`–`D4`, `D8`):** `POST /api/voice/interact` returns Arabic text/actions fast (`audio_url: null`); Mobile then fetches spoken `audio/wav` via `POST /api/voice/tts` -> `POST /ai/tts` (and falls back cleanly to on-device TTS if slow or `lang: "en"` returns `501`).
+> - **Isolated Read-Only AI Knowledge Store:** For `SYMPTOM_GUIDANCE`, the AI team retains **both** trusted **MedlinePlus RAG** (`MEDICAL_VECTOR_STORE=pgvector`, 30,196 cards in AI's **own isolated read-only vector DB/schema**, never touching Node's 21-table DB) **and** the **Kaggle `itachi9604` precaution dataset** (`symptom_precaution.csv` + `Symptom-severity.csv`), gated by red-flag rules + non-pharmacological filter.
+> - **Structured IDs & Cairo Time (`D5`, `D7`):** Node injects `elder_context` per request (`reminder_id`, `contact_id`, next visit — **never phone numbers**). AI returns `reminder_id` / `contact_id` (plus `choices: [{id, label}]` on ambiguity), `time_24h: "HH:MM"` in `Africa/Cairo`, and soft `EMERGENCY_CHECK` (`ASK_IF_HELP_NEEDED`) when borderline distress is spoken. Direct SOS (`EmergencyButton`) bypasses AI completely, and voice-detected `EMERGENCY` still waits out Mobile's local cancel window before triggering `/api/emergency/trigger` (`source: "voice"`).
+> *(Full Node <-> AI payload examples live in `final_endpoints.md`.)*
 
 ### 5.1 Architecture Flow (Sequence Diagrams 1 & 2)
-1. Mobile sends spoken audio (or text fallback from `أو اكتب سؤالك`) to Backend `POST /api/voice/interact` (which logs `VoiceInteraction` in PostgreSQL and forwards to FastAPI `POST /ai/process-voice`).
-2. FastAPI performs **Arabic STT (Whisper)** -> **Intent Classification + Entity Extraction** -> **Response Generation** -> **Arabic TTS synthesis** and returns the structured JSON below.
+1. Mobile sends spoken audio (or text fallback from `أو اكتب سؤالك`) to Backend `POST /api/voice/interact` (with `Idempotency-Key`, which logs `VoiceInteraction` in PostgreSQL and forwards `elder_context` to FastAPI `POST /ai/process-voice` via `X-Service-Key`).
+2. FastAPI performs **Arabic STT (Whisper)** -> **Intent Classification + Entity Extraction** (returning `reminder_id` / `contact_id`, `choices` on ambiguity, and `time_24h "HH:MM"` in `Africa/Cairo`) -> **Safety/RAG Response Generation** and returns text/actions fast (`audio_url: null`).
+3. Mobile then calls `POST /api/voice/tts` -> `POST /ai/tts` (`audio/wav`), using `GET/PUT /api/me/voice-settings` (`warm | clear | family`, `speech_rate: 0.85 | 1.0 | 1.15`), and falls back cleanly to on-device TTS if slow or `lang: "en"` returns `501`. Health status is exposed on `GET /ai/health`.
 
 ### 5.2 Endpoint 1: `POST /ai/process-voice`
 Must accept **both**:
@@ -533,13 +551,13 @@ Must accept **both**:
 #### Request JSON (or Form Fields)
 ```json
 {
-  "user_id": "elder_hassan",
+  "user_id": "elder_nadia",
   "transcript": "أخذت حبة ميتفورمين المساء",
   "voice_persona": "warm",
   "speech_rate": 1.0,
   "language": "ar",
   "elder_context": {
-    "first_name": "حسن",
+    "first_name": "نادية",
     "primary_contact_name": "فاطمة",
     "active_medications": [
       "أملوديبين (حبة الصباح)",
@@ -563,7 +581,7 @@ Must accept **both**:
     "type": "LOG_DOSE",
     "medication": "ميتفورمين المساء"
   },
-  "response_text": "رائع يا حسن! سُجّلت جرعة ميتفورمين المساء.",
+  "response_text": "رائع يا حجة نادية! سُجّلت جرعة ميتفورمين المساء.",
   "dose_logged": true,
   "next_dose_time": "8:00 ص",
   "audio_url": "https://ai.rafiq-care.com/audio/tts_9f82c1.mp3"
@@ -584,11 +602,11 @@ The AI service **never** needs direct access to the phone's OS or UI. Instead, F
 3. **Checking Upcoming Appointments (`CHECK_APPOINTMENTS`):**
    - Elder says: *«متى زيارتي القادمة؟»* or *«امتى ميعاد الدكتور؟»*.
    - AI returns: `"intent": "CHECK_APPOINTMENTS"`, `"entities": { "scope": "upcoming" }`.
-   - Backend/AI can inject the elder's upcoming `VisitPlan` into `response_text`, **and** Mobile `VoiceAssistantBloc` reads `HealthcareRepository.currentVisits` (`status == upcoming`) to render an interactive `ChatBubbleKind.appointmentInfo` card (`مستشفى الأمل · د. كريم نبيل · المرافق: فاطمة حسن`) that opens `NextVisitScreen` on tap.
+   - Backend/AI can inject the elder's upcoming `VisitPlan` into `response_text`, **and** Mobile `VoiceAssistantBloc` reads `HealthcareRepository.currentVisits` (`status == upcoming`) to render an interactive `ChatBubbleKind.appointmentInfo` card (`مستشفى الأمل · د. كريم نبيل · المرافق: فاطمة`) that opens `NextVisitScreen` on tap.
 4. **Non-Pharmacological Symptom Guidance (`SYMPTOM_GUIDANCE` — Voice Chat Only):**
    - Elder says: *«عندي صداع ودوخة خفيفة»* or *«معدتي تعبانة وعندي حموضة»*.
    - FastAPI runs the **Red-Flag Gate (`< 800 ms`)** first: if a critical symptom (`chest_pain`, `breathlessness`, `weakness_of_one_body_side`) is present, it immediately returns `intent: "EMERGENCY"` (`OPEN_EMERGENCY`).
-   - Otherwise, FastAPI queries the Kaggle [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) precaution engine (`POST /ai/recommend-precautions`) and returns `"intent": "SYMPTOM_GUIDANCE"` with `"client_action": { "type": "SHOW_SYMPTOM_GUIDANCE", "severity_level": "moderate", "precautions_ar": [...], "precautions_en": [...], "disclaimer_ar": "...", "show_call_family_cta": true, "show_nearby_hospital_cta": true }`.
+   - Otherwise, FastAPI combines the **Kaggle** [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) precaution engine (`POST /ai/recommend-precautions`) **and** trusted **MedlinePlus RAG** (`pgvector`, 30,196 cards in AI's isolated read-only store) and returns `"intent": "SYMPTOM_GUIDANCE"` with `"client_action": { "type": "SHOW_SYMPTOM_GUIDANCE", "severity_level": "moderate", "precautions_ar": [...], "precautions_en": [...], "disclaimer_ar": "...", "show_call_family_cta": true, "show_nearby_hospital_cta": true }` plus `citations`.
    - Mobile `VoiceAssistantScreen` renders a high-contrast **Non-Pharmacological Precaution Card** directly inside the chat (never diagnosing or recommending drugs) with 1-tap **«اتصل بعائلتي»** and **«المستشفيات القريبة»** buttons.
 
 ### 5.3 All 10 Intents & Entity Contracts Required by Mobile (`VoiceAssistantBloc`)
@@ -613,9 +631,9 @@ The AI service **never** needs direct access to the phone's OS or UI. Instead, F
    - Map colloquial Egyptian descriptions (`حبة السكر` -> `ميتفورمين`, `حبة الضغط` / `حبة الصباح` -> `أملوديبين`), **and** distinguish time-of-day qualifiers (`ميتفورمين المساء` vs noon `ميتفورمين`).
    - **Never hallucinate medical prescriptions or alter dosages.** If an elder asks *"Should I double my insulin dose?"*, respond with a polite refusal advising them to call their treating doctor (`د. كريم منصور`) or family caregiver.
 3. **Voice Personas (`OnboardingScreen` `223:879` & `VoiceSpeechScreen`):**
-   - `warm` (`دافئ ولطيف`): Soft, reassuring tone (`«صباح الخير يا حسن!»`).
+   - `warm` (`دافئ ولطيف`): Soft, reassuring tone (`«صباح الخير يا حجة نادية!»`).
    - `clear` (`واضح ومباشر`): Crisp articulation, slightly slower phrasing, ideal for hearing impairment.
-   - `family` (`أسلوب فرد من العائلة`): Warm Egyptian colloquial encouragement (`«صباح النور يا عم حسن! طمئنّي عليك اليوم»`).
+   - `family` (`أسلوب فرد من العائلة`): Warm Egyptian colloquial encouragement (`«صباح النور يا حجة نادية! طمئنّي عليك اليوم»`).
    - Honor `speech_rate`: `0.85` (Slow), `1.0` (Normal), `1.15` (Fast).
 
 ### 5.5 Endpoint 2: Printed Medicine Box Scanner (`POST /api/reminders/scan-box` -> `POST /ai/scan-medication`)
@@ -642,11 +660,11 @@ The AI service **never** needs direct access to the phone's OS or UI. Instead, F
 *(Full step-by-step developer guide: `NON_PHARMACOLOGICAL_RECOMMENDATION_GUIDE.md`)*
 
 - **UI Surface:** Triggered **exclusively through Voice Assistant (`اسأل مساعدك`) chat** (`POST /api/voice/interact` -> `POST /ai/process-voice` -> `intent: "SYMPTOM_GUIDANCE"`).
-- **Dataset:** Kaggle [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) (`dataset.csv`, `Symptom-severity.csv`, `symptom_precaution.csv`, `symptom_Description.csv`).
+- **Dual Knowledge Sources:** Combines the **Kaggle** [`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset) (`dataset.csv`, `Symptom-severity.csv`, `symptom_precaution.csv`, `symptom_Description.csv`) for structured non-pharmacological precautions **with** the AI team's trusted **MedlinePlus RAG** (`pgvector`, 30,196 cards in AI's own isolated read-only vector DB/schema) for verified self-care context and citations.
 - **3-Stage Safety Pipeline:**
   1. **Red-Flag Gate (`< 800 ms`):** High-risk symptoms (`chest_pain`, `breathlessness`, `coma`, `weakness_of_one_body_side`, `altered_sensorium`, `slurred_speech`, or severity score `>= 14`) bypass self-care tips and return `red_flag_detected: true`, `recommended_action: "OPEN_EMERGENCY"`, and `intent: "EMERGENCY"`.
-  2. **Dataset Retrieval:** Maps spoken Arabic symptoms to canonical Kaggle tokens, routes to the matching condition cluster internally (never displayed as a diagnosis!), and pulls `Precaution_1..4`.
-  3. **Non-Pharmacological Filter:** Strips any drug/medication phrases so **zero** drug names or dosages are ever suggested, returning 3–4 warm Arabic/English comfort steps + mandatory disclaimer.
+  2. **Dual Retrieval:** Maps spoken Arabic symptoms to canonical Kaggle tokens to retrieve structured `Precaution_1..4` comfort steps while grounding medical explanation/citations in MedlinePlus RAG (never displaying a diagnosis).
+  3. **Non-Pharmacological Filter (`reply_check`):** Strips any drug/medication phrases so **zero** drug names or dosages are ever suggested, returning 3–4 warm Arabic/English comfort steps + citations + mandatory disclaimer.
 - **Response (`200 OK`):**
 ```json
 {
@@ -674,16 +692,22 @@ The AI service **never** needs direct access to the phone's OS or UI. Instead, F
 
 ---
 
-## 6. Database Schema Alignment Checklist (15 Tables)
+## 6. Database Schema Alignment Checklist (21 BCNF Tables)
 
-All mobile models map 1-to-1 to `03_Database_Diagrams/02_Relational_Database_Schema_and_Mapping.pdf`, with **4 small column additions** needed for Figma v4 features:
+All endpoints map 1-to-1 to `03_Database_Design/02_Relational_Database_Schema_and_Mapping.pdf` (21 BCNF tables). Printed Medicine Box OCR runs strictly in RAM, Kaggle precautions are bundled CSVs in FastAPI, and MedlinePlus RAG (`pgvector`) runs inside AI's own isolated read-only DB/schema; tables `#20 SupportReport` and `#21 PlatformBroadcast` back Caregiver technical reporting and Admin platform announcements:
 
-| Table | v4 Column / Constraint to Verify | Used By Mobile Feature |
+| Table(s) | Key Schema Columns & Constraints | Used By Feature |
 | :--- | :--- | :--- |
-| `ElderUser` | Add `pairing_code VARCHAR(12) UNIQUE` (e.g. `RFQ-4829`), `safe_zone_lat`, `safe_zone_lng`, `safe_zone_radius_m INT DEFAULT 150`, `blood_type`, `allergies JSONB`, `chronic_conditions JSONB`, `treating_doctor_name`, `treating_doctor_phone` | `FamilyLinkingScreen`, `SafeLocationScreen`, `SeniorMedicalCardScreen` |
-| `Reminder` | Add `remaining_pills INT NULL`, `logged_by VARCHAR(32) NULL`, `logged_by_name VARCHAR(120) NULL` | `FamilyRemindersScreen` (`223:3687` low-stock alert & `familyAssisted` badge) |
-| `HealthcareProvider` | Ensure `latitude DOUBLE PRECISION`, `longitude DOUBLE PRECISION`, `specialties TEXT[]` are populated | `HospitalsScreen` & `NextVisitScreen` Google Maps pins |
-| `VisitPlan` | Add `reminder_enabled BOOLEAN DEFAULT TRUE`, `companion_name`, `companion_relation`, `companion_phone` | `FamilyVisitsListScreen` (`223:4373`) & `FamilyAddEditVisitScreen` (`223:3805`) |
+| `ElderUser` | `user_id`, `pairing_code` (UNIQUE, e.g. `RFQ-4829`), `age`, `home_address`, `home_latitude`, `home_longitude`, `blood_type`, `accessibility_profile`, `water_goal_cups`, `walking_goal_minutes` *(zero background `safe_zone_*` geofencing columns)* | `FamilyLinkingScreen`, `WayHomeScreen`, `SeniorMedicalCardScreen` |
+| `ElderAllergy` & `ElderChronicCondition` | Normalized `1:N` tables (`allergy_name`, `severity`: `high \| moderate \| low`; `condition_name`) | `SeniorMedicalCardScreen` & `EditSeniorMedicalCardScreen` |
+| `TreatingDoctor` | Private `1:N` per elder (`user_id`, `created_by_caregiver_id`, `doctor_name`, `doctor_specialty`, `doctor_phone`, `is_primary`) — Caregiver Mobile R/W only, zero Admin access | `SeniorMedicalCardScreen` (1-tap dialer) & `VisitPlan` |
+| `SavedHospital` & `HospitalSpecialty` | Private per elder (`user_id`, `created_by_caregiver_id`, `latitude`, `longitude`, `phone`, `is_24h_emergency`) — replaces any public `HealthcareProvider` directory | `HospitalsScreen`, Caregiver Saved Hospitals & `NextVisitScreen` |
+| `VisitPlan` | `hospital_id` (NULL), `doctor_name`, `scheduled_at`, `companion_name`, `companion_relation`, `companion_phone`, `reminder_enabled` | `FamilyVisitsListScreen` & `NextVisitScreen` |
+| `Reminder` | `remaining_pills INT NULL`, `logged_by VARCHAR(32) NULL`, `logged_by_name VARCHAR(120) NULL` | `FamilyRemindersScreen` (low-stock alert & `familyAssisted` audit) |
+| `Notification` | `type` (`med \| stock \| sos \| daily`), `content`, `target_screen`, `reference_id` *(alert categories: All, Meds, SOS, Daily)* | `FamilyAlertsScreen` (`All / Meds / SOS / Daily`) |
+| `VoiceInteraction` | `transcript`, `detected_intent` (`10 Arabic intents` including `SYMPTOM_GUIDANCE`), `entities_json`, `response_text`, `voice_persona` | `VoiceAssistantBloc` *(Elder voice interaction audit log; zero raw audio stored, zero Admin Voice Analytics tab or transcript access)* |
+| `SupportReport` (`#20`) | `report_id`, `caregiver_id` (FK -> `Caregiver`), `resolved_by_admin_id` (FK -> `AdminUser`, NULL), `category` (`alerts \| voice \| linking \| technical`), `description`, `status` (`pending \| resolved`), `created_at`, `resolved_at` | Caregiver Mobile `Send Support Report` & Admin Tab 3 (`Caregiver Reports`, Zero Elder PII) |
+| `PlatformBroadcast` (`#21`) | `broadcast_id`, `created_by_admin_id` (FK -> `AdminUser`), `title`, `message`, `target_audience` (`all \| caregivers \| elders`), `severity` (`info \| warning \| maintenance`), `duration_hours`, `is_active`, `published_at`, `expires_at` | Admin Tab 4 (`System Settings & Platform Broadcasts`) -> Mobile & Family Web Banners |
 
 ---
 
